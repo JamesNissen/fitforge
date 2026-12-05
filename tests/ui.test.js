@@ -74,6 +74,28 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   assert(st0.profile.equipment.indexOf('chest-press-machine') >= 0); ok('active equipment synced to profile');
   assert($$(dom, '.ex').length >= 4); ok('today workout rendered with ' + $$(dom, '.ex').length + ' exercises');
   const title0 = $('#app h2').textContent; console.log('    today:', title0);
+  const smBtn = $('.showme-btn'); assert(smBtn, 'Show me button missing');
+  const smPanel = smBtn.parentNode.querySelector('.showme-panel');
+  assert(smPanel && smPanel.hidden); ok('Show me starts collapsed');
+  const smImg = smPanel.querySelector('img');
+  if (smImg) assert(!smImg.getAttribute('src'), 'image should not load until expanded');
+  click(dom, smBtn);
+  assert(!smPanel.hidden && smBtn.getAttribute('aria-expanded') === 'true'); ok('Show me expands');
+  if (smImg) {
+    assert(smImg.getAttribute('src'), 'image src set on expand');
+    assert(smPanel.querySelectorAll('img[src]').length >= 2); ok('start and finish photos lazy-loaded');
+  } else {
+    assert(smPanel.textContent.includes('No picture yet')); ok('fallback shown when there is no photo');
+  }
+  assert(smPanel.querySelectorAll('.showme-steps li').length >= 2); ok('steps listed in the dropdown');
+  if (smPanel.querySelector('[data-act="showme-play"]')) {
+    click(dom, smPanel.querySelector('[data-act="showme-play"]'));
+    assert(smPanel.querySelector('.showme-pics').classList.contains('playing')); ok('play starts the 2-frame view');
+    click(dom, smPanel.querySelector('[data-act="showme-play"]'));
+    assert(!smPanel.querySelector('.showme-pics').classList.contains('playing')); ok('pause stops the animation');
+  }
+  click(dom, smBtn);
+  assert(smPanel.hidden && smBtn.getAttribute('aria-expanded') === 'false'); ok('Show me collapses on second tap');
   // swap
   const firstName = $('.ex h3').textContent;
   clickAct(dom, 'swap', { i: '0' });
@@ -164,6 +186,12 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   for (const r of ['today', 'pick', 'log', 'history', 'more', 'library', 'profile', 'data', 'equipment', 'history/' + log.id, 'history/doesnotexist']) { nav(dom, r); assert($('#app').innerHTML.length > 50, r); }
   ok('all routes render');
   nav(dom, 'library'); const total = $$(dom, '#liblist .card').length; typeInto(dom, $('#libq'), 'curl'); const f = $$(dom, '#liblist .card').length; assert(f > 0 && f < total); change(dom, $('[data-act="lib-m"]'), 'biceps'); ok('library search/filter (' + total + ' -> ' + f + ')');
+  typeInto(dom, $('#libq'), 'burpee'); change(dom, $('[data-act="lib-m"]'), 'all');
+  const burpeeBtn = $('#liblist .showme-btn'); assert(burpeeBtn); click(dom, burpeeBtn);
+  assert($('#liblist .showme-panel') && !$('#liblist .showme-panel').hidden);
+  assert($('#liblist .showme-panel').textContent.includes('No picture yet')); ok('library Show me fallback for an unmatched exercise');
+  click(dom, burpeeBtn);
+  assert($('#liblist .showme-panel').hidden); ok('library Show me collapses');
   // profile edit
   nav(dom, 'profile'); clickAct(dom, 'form', { k: 'level', v: 'advanced' }); clickAct(dom, 'form', { k: 'unit', v: 'kg' }); clickAct(dom, 'form', { k: 'theme', v: 'dark' }); clickAct(dom, 'profile-save');
   assert(FF().app.state().profile.level === 'advanced' && FF().app.state().settings.unit === 'kg' && dom.window.document.documentElement.getAttribute('data-theme') === 'dark'); ok('profile/unit/theme edit');

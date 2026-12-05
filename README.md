@@ -22,4 +22,10 @@ You start by checking off the exact equipment you have (free weights, racks and 
 ## Backup
 More → Backup & restore → Export JSON. Import supports merge or replace.
 
+## Show me
+On Today, Pick Muscles, Log, and the Library, tap **Show me** under an exercise to drop down a start and finish photo (when we have one), a play/pause 2-frame view, the form cue, and short steps. Photos load only when you open the dropdown.
+
+## Photo credits
+Start- and finish-position photos come from the [Free Exercise DB](https://github.com/yuhonas/free-exercise-db) (yuhonas/free-exercise-db), released into the public domain under the [Unlicense](https://unlicense.org). The earlier [wrkout/exercises.json](https://github.com/wrkout/exercises.json) dataset it was based on is also Unlicense. See `img/exercises/LICENSE.md`. If an exercise has no good match, FitForge shows a “no picture yet” note plus the cue and steps instead of a photo of a different movement.
+
 Not medical advice. Check with a doctor if you have a condition, and stop if you feel pain.

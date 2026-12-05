@@ -88,6 +88,7 @@
   function render() {
     var p = parts(), key = p.join('/');
     var y = window.scrollY || 0;
+    stopShowMe();
     var html, tab;
     if (!S.profile) { html = viewOnboard(); tab = null; }
     else {
@@ -288,6 +289,51 @@
     var sug = E.suggest(last, range, ex, unit());
     return sug ? '<div class="tip">💡 ' + esc(sug.text) + '</div>' : '';
   }
+  var smTimer = null, smPlaying = null;
+  function stopShowMe() {
+    if (smTimer) { clearInterval(smTimer); smTimer = null; }
+    if (smPlaying) {
+      smPlaying.classList.remove('playing');
+      Array.prototype.forEach.call(smPlaying.querySelectorAll('figure'), function (f, i) { f.classList.toggle('on', i === 0); });
+      var play = smPlaying.parentNode && smPlaying.parentNode.querySelector('[data-act="showme-play"]');
+      if (play) { play.textContent = '▶ Play'; play.setAttribute('aria-pressed', 'false'); }
+      var phase = smPlaying.parentNode && smPlaying.parentNode.querySelector('.showme-phase');
+      if (phase) phase.textContent = 'Start and finish';
+    }
+    smPlaying = null;
+  }
+  function demoFor(exId) {
+    var d = (FF.DEMOS || {})[exId];
+    if (d) return d;
+    var ex = getEx(exId);
+    return { frames: null, steps: ex && ex.cue ? [ex.cue] : [], cue: ex && ex.cue, name: ex && ex.n };
+  }
+  function showMeHTML(exId) {
+    var d = demoFor(exId);
+    var has = !!(d && d.frames && d.frames.length);
+    var h = '<div class="showme"><button type="button" class="small showme-btn" data-act="showme" data-id="' + esc(exId || '') + '" aria-expanded="false">Show me ▾</button>';
+    h += '<div class="showme-panel" hidden>';
+    if (has) {
+      h += '<div class="showme-toolbar"><button type="button" class="small" data-act="showme-play" aria-pressed="false">▶ Play</button><span class="muted small showme-phase">Start and finish</span></div>';
+      h += '<div class="showme-pics">';
+      h += '<figure class="on"><img alt="Start position for ' + esc(d.name || 'this exercise') + '" data-src="' + esc(d.frames[0]) + '" width="600" height="400"><figcaption>Start</figcaption></figure>';
+      h += '<figure><img alt="Finish position for ' + esc(d.name || 'this exercise') + '" data-src="' + esc(d.frames[1] || d.frames[0]) + '" width="600" height="400"><figcaption>Finish</figcaption></figure>';
+      h += '</div>';
+    } else {
+      h += '<div class="showme-fallback">No picture yet for this exercise. Use the form cue and the steps below to check your setup.</div>';
+    }
+    if (d && d.cue) h += '<p class="cue">🎯 ' + esc(d.cue) + '</p>';
+    if (d && d.steps && d.steps.length) {
+      h += '<ol class="showme-steps">' + d.steps.map(function (st) { return '<li>' + esc(st) + '</li>'; }).join('') + '</ol>';
+    }
+    h += '</div></div>';
+    return h;
+  }
+  function lazyLoadShowMe(panel) {
+    Array.prototype.forEach.call(panel.querySelectorAll('img[data-src]'), function (img) {
+      if (!img.getAttribute('src')) img.setAttribute('src', img.getAttribute('data-src'));
+    });
+  }
   function exCard(e, i, swappable, mode) {
     var ex = getEx(e.id);
     return '<div class="card ex"><div class="row"><div class="num">' + (i + 1) + '</div><div class="grow"><h3>' + esc(ex.n) + '</h3>' +
@@ -296,6 +342,7 @@
       '<div class="small"><b>Tempo:</b> ' + esc(e.tempo) + '</div>' +
       '<p class="cue">🎯 ' + esc(ex.cue) + '</p><p class="small muted">' + esc(e.note) + '</p>' +
       lastLine(e.id) + tipLine(e.id, e.timed ? e.secs : e.reps) +
+      showMeHTML(e.id) +
       (swappable ? '<div class="row" style="margin-top:10px"><button class="small" data-act="swap" data-mode="' + mode + '" data-i="' + i + '">⇄ Swap exercise</button></div>' : '') + '</div>';
   }
   function workoutBody(w, mode) {
@@ -397,6 +444,7 @@
     var sug = E.suggest(last, e.range, ex, unit());
     var h = '<div class="card ex" data-exi="' + i + '"><div class="row spread"><div class="grow"><h3>' + esc(e.name) + '</h3><div class="chips" style="margin-top:6px">' + (e.p || []).map(function (m) { return chip(ML(m), 'p'); }).join('') + (e.range ? chip('Target ' + e.range[0] + '–' + e.range[1] + (e.timed ? 's' : ' reps')) : '') + '</div></div>' +
       '<button class="small ghost danger" data-act="rm-ex" data-i="' + i + '" aria-label="Remove exercise">✕</button></div>';
+    h += showMeHTML(e.exId);
     if (last) h += '<div class="last">Last time (' + esc(fmtDate(last.date)) + '): <b>' + esc(last.sets.map(function (s) { return E.setText(s, !!e.timed, unit()); }).join(', ')) + '</b></div>';
     if (sug) h += '<div class="tip">💡 ' + esc(sug.text) + '</div>';
     h += '<div class="setrow head"><span>Set</span><span>' + (e.eq === 'bodyweight' ? 'Added ' : '') + unit() + '</span><span>' + (e.timed ? 'Seconds' : 'Reps') + '</span><span>Done</span></div>';
@@ -523,6 +571,7 @@
     });
     h += '<h2>Safety</h2>' + safetyHTML();
     h += '<h2>How FitForge decides</h2><div class="card small"><p><b>Split:</b> 1–3 days/week = full body, 4 = upper/lower, 5 = push/pull/legs + upper/lower, 6–7 = push/pull/legs.</p><p><b>Rotation:</b> it looks at what you logged and picks the next session in your split, switching if those muscles were trained in the last 2 days.</p><p><b>Progression:</b> when you hit the top of the rep range on every set, it suggests adding weight next time.</p><p class="muted">All data stays on this device. Use Backup to keep a copy.</p></div>';
+    h += '<h2>Photo credits</h2><div class="card small"><p>Start- and finish-position photos come from the <a href="https://github.com/yuhonas/free-exercise-db">Free Exercise DB</a> (yuhonas/free-exercise-db), released into the public domain under the <a href="https://unlicense.org">Unlicense</a>. The earlier <a href="https://github.com/wrkout/exercises.json">wrkout/exercises.json</a> dataset it was based on is also Unlicense.</p><p class="muted">Not every exercise has a photo yet. If you tap Show me and see “no picture yet,” follow the cue and steps — we won’t show a photo of a different exercise.</p></div>';
     return h;
   }
   function viewLibrary() {
@@ -546,6 +595,7 @@
     var h = '<p class="small muted">' + list.length + ' exercise' + (list.length === 1 ? '' : 's') + '</p>';
     list.forEach(function (e) {
       h += '<div class="card"><div class="row spread"><h3>' + esc(e.n) + (e.custom ? ' <span class="badge">custom</span>' : '') + '</h3></div><div class="chips" style="margin:8px 0">' + e.p.map(function (m) { return chip(ML(m), 'p'); }).join('') + e.s.map(function (m) { return chip(ML(m)); }).join('') + chip(E.needText(e)) + chip(DIFF_LABEL[e.d]) + (e.t ? chip('Timed') : '') + '</div><p class="cue">🎯 ' + esc(e.cue) + '</p>' +
+        showMeHTML(e.custom ? '' : e.id) +
         '<div class="row"><button class="small" data-act="lib-log" data-id="' + esc(e.id) + '">＋ Add to log</button>' + (e.custom ? '<button class="small danger" data-act="lib-del" data-id="' + esc(e.id) + '">Delete</button>' : '') + '</div></div>';
     });
     return h;
@@ -716,6 +766,37 @@
         E.swapExercise(w, i, id, S.profile); save(); closeSheet(); render(); toast('Swapped'); break;
       }
       case 'close-sheet': closeSheet(); break;
+      case 'showme': {
+        var wrap = t.closest('.showme'); if (!wrap) break;
+        var panel = wrap.querySelector('.showme-panel');
+        var open = panel && panel.hidden;
+        if (open) { lazyLoadShowMe(panel); panel.hidden = false; t.setAttribute('aria-expanded', 'true'); t.textContent = 'Hide ▲'; }
+        else { if (panel) panel.hidden = true; t.setAttribute('aria-expanded', 'false'); t.textContent = 'Show me ▾'; stopShowMe(); }
+        break;
+      }
+      case 'showme-play': {
+        var wrapP = t.closest('.showme'); if (!wrapP) break;
+        var pics = wrapP.querySelector('.showme-pics'); if (!pics) break;
+        var panelP = wrapP.querySelector('.showme-panel');
+        if (panelP && panelP.hidden) break;
+        lazyLoadShowMe(wrapP);
+        var phase = wrapP.querySelector('.showme-phase');
+        var figs = pics.querySelectorAll('figure');
+        if (smPlaying === pics) { stopShowMe(); break; }
+        stopShowMe();
+        smPlaying = pics;
+        pics.classList.add('playing');
+        var idx = 0;
+        function tick() {
+          idx = 1 - idx;
+          Array.prototype.forEach.call(figs, function (f, i) { f.classList.toggle('on', i === idx); });
+          if (phase) phase.textContent = idx ? 'Finish' : 'Start';
+        }
+        tick();
+        smTimer = setInterval(tick, 900);
+        t.textContent = '⏸ Pause'; t.setAttribute('aria-pressed', 'true');
+        break;
+      }
       case 'pick-toggle': { var k = ui.pickSel.indexOf(v); if (k >= 0) ui.pickSel.splice(k, 1); else ui.pickSel.push(v); render(); break; }
       case 'pick-min': ui.pickMin = +v; render(); break;
       case 'pick-go': {

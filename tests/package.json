@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node engine.test.js && node ui.test.js && node file.test.js"
+    "test": "node engine.test.js && node demos.test.js && node ui.test.js && node file.test.js"
   },
   "keywords": [],
   "author": "",
