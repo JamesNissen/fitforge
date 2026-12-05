@@ -159,6 +159,28 @@
     return false;
   }
 
+  // ---------- weighted gear ----------
+  // Equipment that adds real load: free weights, Smith, cables and the selection machines.
+  // Bands, TRX, pull-up bars, dip stations, benches and cardio kit do not count as loaded gear.
+  var WEIGHTED_ITEMS = ['dumbbells', 'barbell', 'ez-bar', 'kettlebells', 'trap-bar', 'smith', 'cable', 'lat-pulldown', 'seated-row', 'leg-press', 'leg-extension', 'leg-curl', 'chest-press-machine', 'pec-deck', 'shoulder-press-machine', 'hack-squat', 'calf-raise-machine', 'hip-thrust-machine', 'assisted-pullup'];
+  var WEIGHTED_SET = {}; WEIGHTED_ITEMS.forEach(function (id) { WEIGHTED_SET[id] = 1; });
+  function hasWeightedGear(eqs) {
+    for (var i = 0; i < WEIGHTED_ITEMS.length; i++) if (eqs[WEIGHTED_ITEMS[i]]) return true;
+    return false;
+  }
+  // The piece of loaded gear an exercise is mainly done on, or null for bodyweight-style moves.
+  function gearKey(ex, eqs) {
+    var need = (ex && ex.need) || [];
+    for (var i = 0; i < need.length; i++) {
+      var n = need[i];
+      if (Array.isArray(n)) {
+        for (var j = 0; j < n.length; j++) if (WEIGHTED_SET[n[j]] && (!eqs || eqs[n[j]])) return n[j];
+      } else if (WEIGHTED_SET[n]) return n;
+    }
+    return null;
+  }
+  function isWeighted(ex, eqs) { return !!gearKey(ex, eqs); }
+
   // ---------- day templates ----------
   function S(m, k, pat) { return { m: m, k: k, pat: pat || '' }; }
   var DAYS = {
@@ -256,29 +278,38 @@
   function pickExercise(slot, ctx) {
     var cap = LEVELS.indexOf(ctx.profile.level) + 1;
     var targetD = [1, 2, 2.6][cap - 1];
-    var caps = [cap, Math.min(3, cap + 1), 3];
-    for (var ci = 0; ci < caps.length; ci++) {
-      var combos = [[true, true], [false, true], [true, false], [false, false]]; // [useKind, usePat]
-      if (!slot.pat) combos = [[true, false], [false, false]];
-      for (var j = 0; j < combos.length; j++) {
-        var useKind = combos[j][0], usePat = combos[j][1];
-        var pool = LIB.filter(function (e) {
-          if (e.pat === 'cardio') return false;
-          if (e.pat === 'full' && slot.pat !== 'full') return false;
-          if (!isAvailable(e, ctx.eqs) || ctx.used[e.id]) return false;
-          if (e.p.indexOf(slot.m) < 0) return false;
-          if (e.d > caps[ci]) return false;
-          if (useKind && e.k !== slot.k) return false;
-          if (usePat && slot.pat && e.pat !== slot.pat) return false;
-          return true;
-        });
-        if (pool.length) {
-          var best = null, bs = -1e9;
-          pool.forEach(function (e) {
-            var s = -Math.abs(e.d - targetD) * (slot.k === 'c' ? 0.8 : 0.25) + eqBonus(e, slot.k, ctx.profile) + ctx.rng() * 0.9 - (ctx.recent[e.id] ? 0.7 : 0) - (PLYO[e.id] && ctx.profile.goal !== 'endurance' ? 1.2 : 0);
-            if (s > bs) { bs = s; best = e; }
+    // With loaded gear, first try weighted moves only (not for core); fall back to anything.
+    var passes = (ctx.weighted && slot.m !== 'core') ? (ctx.strict ? [true] : [true, false]) : [false];
+    for (var pi = 0; pi < passes.length; pi++) {
+      var needWeighted = passes[pi];
+      var caps = needWeighted ? [cap, Math.min(3, cap + 1)] : [cap, Math.min(3, cap + 1), 3];
+      for (var ci = 0; ci < caps.length; ci++) {
+        var combos = [[true, true], [false, true], [true, false], [false, false]]; // [useKind, usePat]
+        if (!slot.pat) combos = [[true, false], [false, false]];
+        for (var j = 0; j < combos.length; j++) {
+          var useKind = combos[j][0], usePat = combos[j][1];
+          var pool = LIB.filter(function (e) {
+            if (e.pat === 'cardio') return false;
+            if (e.pat === 'full' && slot.pat !== 'full') return false;
+            if (!isAvailable(e, ctx.eqs) || ctx.used[e.id]) return false;
+            if (e.p.indexOf(slot.m) < 0) return false;
+            if (e.d > caps[ci]) return false;
+            if (useKind && e.k !== slot.k) return false;
+            if (usePat && slot.pat && e.pat !== slot.pat) return false;
+            if (needWeighted && !isWeighted(e, ctx.eqs)) return false;
+            return true;
           });
-          return best;
+          if (pool.length) {
+            var best = null, bs = -1e9;
+            pool.forEach(function (e) {
+              var s = -Math.abs(e.d - targetD) * (slot.k === 'c' ? 0.8 : 0.25) + eqBonus(e, slot.k, ctx.profile) + ctx.rng() * 0.9 - (ctx.recent[e.id] ? 0.7 : 0) - (PLYO[e.id] && ctx.profile.goal !== 'endurance' ? 1.2 : 0);
+              // spread the session across the different machines and bars they own
+              var gk = ctx.weighted ? gearKey(e, ctx.eqs) : null;
+              if (gk) s += ctx.gearUsed[gk] ? -0.8 * ctx.gearUsed[gk] : 0.6;
+              if (s > bs) { bs = s; best = e; }
+            });
+            return best;
+          }
         }
       }
     }
@@ -320,24 +351,35 @@
   function buildFromSlots(slots, profile, opts) {
     var dur = nearestDur(opts.minutes || profile.minutes);
     var p = { level: profile.level, goal: profile.goal, minutes: dur, equipment: profile.equipment || [] };
-    var ctx = { profile: p, eqs: equipSet(profile.equipment), used: {}, rng: mulberry32(opts.seed >>> 0), recent: opts.recent || {} };
+    var eqs0 = equipSet(profile.equipment);
+    var ctx = { profile: p, eqs: eqs0, used: {}, rng: mulberry32(opts.seed >>> 0), recent: opts.recent || {}, weighted: hasWeightedGear(eqs0), gearUsed: {} };
     var warm = WARM[dur];
     var budget = (dur - warm) * 60;
     var chosen = [], total = 0, maxCount = MAXCOUNT[dur];
     var minCount = Math.min(opts.minCount || 3, maxCount + 2);
-    for (var i = 0; i < slots.length; i++) {
-      if (chosen.length >= Math.max(maxCount, minCount)) break;
-      var slot = slots[i];
+    var skipped = [];
+    function tryAdd(slot, final) {
       var ex = pickExercise(slot, ctx);
-      if (!ex) continue;
+      if (!ex) return false;
       var isMain = slot.k === 'c' && !chosen.some(function (c) { return c.k === 'c' && c.main; });
       var r = rx(ex, slot.k, p, isMain);
       var entry = { id: ex.id, k: slot.k, main: isMain, sets: r.sets, reps: r.reps, secs: r.secs, timed: r.timed, rest: r.rest, rpe: r.rpe, tempo: r.tempo, note: r.note, slotM: slot.m };
       var t = estSec(entry);
       var mandatory = chosen.length < minCount;
-      if (!mandatory && (total + t > budget || chosen.length >= maxCount)) continue;
+      if (!mandatory && (total + t > budget || chosen.length >= maxCount)) return false;
       chosen.push(entry); total += t; ctx.used[ex.id] = 1;
+      var gk = gearKey(ex, ctx.eqs); if (gk) ctx.gearUsed[gk] = (ctx.gearUsed[gk] || 0) + 1;
+      return true;
     }
+    // Pass 1: loaded exercises only (bodyweight is kept for core and for muscles nothing weighted fits).
+    ctx.strict = true;
+    for (var i = 0; i < slots.length; i++) {
+      if (chosen.length >= Math.max(maxCount, minCount)) break;
+      if (!tryAdd(slots[i]) && ctx.weighted && slots[i].m !== 'core') skipped.push(slots[i]);
+    }
+    // Pass 2: only if the session would be too short, top up with the best remaining move.
+    ctx.strict = false;
+    for (var k = 0; k < skipped.length && chosen.length < minCount; k++) tryAdd(skipped[k]);
     // trim sets if over budget
     var guard = 100;
     while (total > budget * 1.05 && guard-- > 0) {
@@ -361,6 +403,12 @@
     chosen.forEach(function (e) { BYID[e.id].p.forEach(function (m) { if (muscles.indexOf(m) < 0) muscles.push(m); }); });
     muscles.sort(function (a, b) { return MUSCLE_ORDER.indexOf(a) - MUSCLE_ORDER.indexOf(b); });
     var w = { exercises: chosen, muscles: muscles, warmMin: warm, minutes: dur, level: profile.level, goal: profile.goal };
+    var gearList = [], loadedN = 0;
+    chosen.forEach(function (e) {
+      var gk = gearKey(BYID[e.id], ctx.eqs);
+      if (gk) { loadedN++; if (gearList.indexOf(gk) < 0) gearList.push(gk); }
+    });
+    w.gear = gearList; w.loaded = loadedN; w.weightedSetup = ctx.weighted;
     w.warmup = warmupFor(muscles, p, chosen[0], warm);
     w.estMin = estMinutes(w);
     return w;
@@ -488,9 +536,10 @@
     }
     var list = pool(cap);
     if (list.length < 3) list = pool(Math.min(3, cap + 1));
+    var wtd = hasWeightedGear(eqs);
     list.sort(function (a, b) {
-      var sa = (a.pat === ex.pat ? 2 : 0) + (a.k === ex.k ? 1 : 0) + (a.eq === ex.eq ? 0.5 : 0) - Math.abs(a.d - ex.d) * 0.3;
-      var sb = (b.pat === ex.pat ? 2 : 0) + (b.k === ex.k ? 1 : 0) + (b.eq === ex.eq ? 0.5 : 0) - Math.abs(b.d - ex.d) * 0.3;
+      var sa = (wtd && isWeighted(a, eqs) ? 1.5 : 0) + (a.pat === ex.pat ? 2 : 0) + (a.k === ex.k ? 1 : 0) + (a.eq === ex.eq ? 0.5 : 0) - Math.abs(a.d - ex.d) * 0.3;
+      var sb = (wtd && isWeighted(b, eqs) ? 1.5 : 0) + (b.pat === ex.pat ? 2 : 0) + (b.k === ex.k ? 1 : 0) + (b.eq === ex.eq ? 0.5 : 0) - Math.abs(b.d - ex.d) * 0.3;
       return sb - sa;
     });
     return list;
@@ -588,6 +637,7 @@
     BYID: BYID, LIB: LIB, splitFor: splitFor, splitName: splitName, equipSet: equipSet, isAvailable: isAvailable,
     generateDay: generateDay, generatePick: generatePick, chooseDay: chooseDay, alternatives: alternatives, swapExercise: swapExercise,
     estMinutes: estMinutes, estSec: estSec, rx: rx,
+    WEIGHTED_ITEMS: WEIGHTED_ITEMS, hasWeightedGear: hasWeightedGear, gearKey: gearKey, isWeighted: isWeighted,
     dateStr: dateStr, parseDate: parseDate, daysBetween: daysBetween, addDays: addDays, weekStart: weekStart,
     exKey: exKey, sortedLogs: sortedLogs, lastFor: lastFor, suggest: suggest, setText: setText, num: num, fmtNum: fmtNum,
     setVolumeByMuscle: setVolumeByMuscle, streak: streak, volumeTarget: volumeTarget, DEFAULT_RANGE: DEFAULT_RANGE, lastTrainedDays: lastTrainedDays

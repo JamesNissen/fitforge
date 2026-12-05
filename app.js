@@ -222,7 +222,7 @@
   }
   function viewOnboardEquipment() {
     var f = eqForm();
-    return '<div class="hero"><h1>Welcome to FitForge 💪</h1><p class="muted">Start by telling me what equipment you have. I\'ll only suggest exercises you can actually do. You can save more than one setup later (home vs. the gym).</p></div>' +
+    return '<div class="hero"><h1>Welcome to FitForge 💪</h1><p class="muted">Start by telling me what equipment you have. I\'ll build weighted workouts around your barbells, dumbbells, cables and machines, and only suggest exercises you can actually do. You can save more than one setup later (home vs. the gym).</p></div>' +
       '<h2>What equipment do you have?</h2><div class="card">' + equipmentFields(f) + '</div>' +
       '<div class="sticky"><button class="primary" data-act="onboard-next">Continue →</button></div>';
   }
@@ -348,6 +348,9 @@
   function workoutBody(w, mode) {
     var h = '<div class="card"><div class="row spread"><div><h2 style="margin:0">' + esc(w.title) + '</h2><div class="muted small">' + esc(w.sub) + '</div></div><div style="text-align:right"><b>~' + w.estMin + ' min</b><div class="muted small">' + w.exercises.length + ' exercises</div></div></div>' +
       '<div class="chips" style="margin-top:10px">' + w.muscles.map(function (m) { return chip(ML(m), 'p'); }).join('') + '</div></div>';
+    if (w.weightedSetup && w.loaded) {
+      h += '<div class="banner gearline" id="gearline"><b>🏋️ Weighted session.</b> ' + w.loaded + ' of ' + w.exercises.length + ' exercises are loaded on your gear: ' + esc(w.gear.map(function (g) { return E.EQUIP_LABEL[g] || g; }).join(', ')) + '. Pick a weight that makes the last 2 reps hard but clean.</div>';
+    }
     h += '<details class="card"><summary>🔥 Warm-up (~' + w.warmMin + ' min)</summary><ul>' + w.warmup.map(function (x) { return '<li><b>' + esc(x.t) + ':</b> ' + esc(x.d) + '</li>'; }).join('') + '</ul></details>';
     w.exercises.forEach(function (e, i) { h += exCard(e, i, true, mode); });
     h += '<div class="banner small"><b>How hard?</b> RPE is effort on a 1–10 scale. RPE 7 means about 3 reps left in the tank, RPE 8 about 2, RPE 9 about 1. Rest times are minimums. Cool down with 3–5 minutes of easy walking and gentle stretching.</div>';

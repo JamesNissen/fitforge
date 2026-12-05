@@ -84,6 +84,86 @@ combos.forEach(c => {
 });
 console.log('workouts checked', n, 'failures', bad, 'min exercises', minEx, 'combos', combos.length);
 
+
+// ---------- weighted workouts built around the checked gear ----------
+(function weightedChecks(){
+  const today = '2026-12-04';
+  const ws = [];
+  Object.keys(E.PRESETS).forEach(k => ws.push({ name: 'preset:'+k, items: E.PRESETS[k].items.slice() }));
+  [['dumbbells'],['barbell'],['gym'],['kettlebells'],['dumbbells','barbell'],['cable'],['leg-press','lat-pulldown']].forEach(o => ws.push({ name: 'legacy-'+o.join('+'), items: E.migrateOldEquipment(o) }));
+  for (let i = 0; i < 40; i++) { const r = mulberry32(77 + i * 13); ws.push({ name: 'wrand-'+i, items: E.EQUIP_IDS.filter(() => r() < 0.3) }); }
+  let setups = 0, sessions = 0, loadedN = 0, nonCoreN = 0, richSessions = 0, richBad = 0, worstRich = 1;
+  let invariantBad = 0, noWeightedChanged = 0, spreadBad = 0, spreadN = 0;
+  ws.forEach(c => {
+    const eqs = E.equipSet(c.items);
+    const weighted = E.hasWeightedGear(eqs);
+    const nW = c.items.filter(i => E.WEIGHTED_ITEMS.indexOf(i) >= 0).length;
+    if (!weighted) return;
+    setups++;
+    E.LEVELS.forEach(level => E.GOALS.forEach(goal => E.DURATIONS.forEach(minutes => {
+      const prof = { level, goal, minutes, equipment: c.items, days: 4 };
+      const cap = E.LEVELS.indexOf(level) + 1;
+      Object.keys(E.DAYS).forEach(t => {
+        const w = E.generateDay(prof, [], today, { type: t });
+        const nc = w.exercises.filter(e => e.slotM !== 'core');
+        if (!nc.length) return;
+        const used = {}; w.exercises.forEach(e => { used[e.id] = 1; });
+        const l = nc.filter(e => E.isWeighted(E.BYID[e.id], eqs)).length;
+        sessions++; loadedN += l; nonCoreN += nc.length;
+        // a bodyweight move may only appear when no unused loaded move could train that muscle
+        nc.forEach(e => {
+          if (E.isWeighted(E.BYID[e.id], eqs)) return;
+          const alt = E.LIB.filter(x => x.pat !== 'cardio' && x.pat !== 'full' && !used[x.id] && E.isAvailable(x, eqs) && E.isWeighted(x, eqs) && x.p.indexOf(e.slotM) >= 0 && x.d <= Math.min(3, cap + 1));
+          if (alt.length) { invariantBad++; if (invariantBad < 5) console.log('FAIL bodyweight', e.id, 'chosen though loaded options exist:', alt.slice(0,3).map(x => x.id), c.name, t, level); }
+        });
+        if (nW >= 8) { richSessions++; const f = l / nc.length; worstRich = Math.min(worstRich, f); if (f < 0.8) { richBad++; if (richBad < 5) console.log('FAIL <80% loaded', c.name, t, level, goal, minutes, l + '/' + nc.length); } }
+        if (w.loaded !== w.exercises.filter(e => E.isWeighted(E.BYID[e.id], eqs)).length) { invariantBad++; console.log('FAIL w.loaded mismatch'); }
+        // spread: a well-equipped 45+ min session should use several different machines/bars
+        if (nW >= 15 && minutes >= 45 && ['push','pull','legs','upper','lower'].indexOf(t) >= 0) { spreadN++; if (w.gear.length < 3) { spreadBad++; if (spreadBad < 5) console.log('FAIL spread', c.name, t, level, w.gear); } }
+      });
+    })));
+  });
+  // setups without any loaded gear must behave as before (no weighted summary forced)
+  [[], ['bands'], ['pullup-bar'], ['bands','pullup-bar','trx']].forEach(items => {
+    const eqs = E.equipSet(items);
+    const w = E.generateDay({ level: 'intermediate', goal: 'muscle', minutes: 45, equipment: items, days: 4 }, [], today, { type: 'upper' });
+    if (w.weightedSetup || E.hasWeightedGear(eqs)) noWeightedChanged++;
+    if (w.exercises.length < 3) noWeightedChanged++;
+  });
+  expect(E.hasWeightedGear(E.equipSet(['dumbbells'])) && !E.hasWeightedGear(E.equipSet(['bands','pullup-bar','flat-bench','trx'])), 'weighted gear detection');
+  expect(!E.isWeighted(E.BYID['pushup'], E.equipSet(['dumbbells'])) && E.isWeighted(E.BYID['db-bench'], E.equipSet(['dumbbells','flat-bench'])), 'isWeighted for bodyweight vs dumbbell moves');
+  expect(E.gearKey(E.BYID['seated-cable-row'], E.equipSet(['seated-row'])) === 'seated-row', 'gearKey picks the owned machine from an OR group');
+  const overall = loadedN / nonCoreN;
+  console.log('weighted setups', setups, 'sessions', sessions, 'loaded share (non-core)', overall.toFixed(3), '| rich setups (8+ loaded items):', richSessions, 'worst', worstRich.toFixed(2), '| spread sessions', spreadN);
+  expect(invariantBad === 0, 'bodyweight chosen although a loaded option existed: ' + invariantBad);
+  expect(richBad === 0 && richSessions > 500, 'rich setups should be at least 80% loaded (non-core), bad=' + richBad);
+  expect(overall >= 0.9, 'overall loaded share should be >= 90%, got ' + overall.toFixed(3));
+  expect(spreadBad === 0 && spreadN > 100, 'full-gym style sessions should spread over 3+ machines, bad=' + spreadBad);
+  expect(noWeightedChanged === 0, 'bodyweight/bands-only setups still work');
+  // presets with real gear are essentially all loaded
+  ['home-db','home-gym','full-gym'].forEach(k => {
+    const items = E.PRESETS[k].items, eqs = E.equipSet(items);
+    let tt = 0, ll = 0;
+    E.LEVELS.forEach(level => E.GOALS.forEach(goal => Object.keys(E.DAYS).forEach(t => {
+      const w = E.generateDay({ level, goal, minutes: 45, equipment: items, days: 4 }, [], today, { type: t });
+      w.exercises.filter(e => e.slotM !== 'core').forEach(e => { tt++; if (E.isWeighted(E.BYID[e.id], eqs)) ll++; });
+    })));
+    expect(ll / tt >= 0.95, k + ' should be >=95% loaded, got ' + (ll / tt).toFixed(3));
+  });
+  // pick mode: muscles with loaded options get them
+  const gymItems = E.PRESETS['full-gym'].items, gymEqs = E.equipSet(gymItems);
+  ['chest','back','shoulders','quads','hamstrings','glutes','biceps','triceps'].forEach(m => {
+    const w = E.generatePick({ level: 'intermediate', goal: 'muscle', minutes: 45, equipment: gymItems, days: 4 }, [m], [], today);
+    const l = w.exercises.filter(e => E.isWeighted(E.BYID[e.id], gymEqs)).length;
+    expect(l === w.exercises.length, 'pick ' + m + ' in a full gym should be all loaded (' + l + '/' + w.exercises.length + ')');
+  });
+  // swap suggestions favor loaded moves first
+  const wk = E.generateDay({ level: 'intermediate', goal: 'muscle', minutes: 45, equipment: gymItems, days: 4 }, [], today, { type: 'push' });
+  const alts = E.alternatives(wk, 0, { level: 'intermediate', goal: 'muscle', equipment: gymItems });
+  expect(alts.length && E.isWeighted(alts[0], gymEqs), 'first swap suggestion is a loaded move');
+  console.log('weighted-workout checks done, failures so far', bad);
+})();
+
 // split choice (equipment list is unused here, but must be valid)
 const prof = { level:'intermediate', goal:'muscle', minutes:45, equipment: E.PRESETS['full-gym'].items, days:6 };
 const done = (date, dayType, ms) => ({ id:date, date, dayType, createdAt: 1, exercises: ms.map(m => ({ exId:'x', name:'x', p:[m], s:[], sets:[{done:true,w:1,r:1}] })) });

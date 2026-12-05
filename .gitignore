@@ -8,3 +8,4 @@ tests/equip-shot.js
 tests/node_modules/
 tests/shots.js
 tests/showme-shot.js
+tests/weighted-shot.js

@@ -11,6 +11,9 @@ Mobile-first web app. No backend, no build step. Data stays in your browser's lo
 ## Getting started
 You start by checking off the exact equipment you have (free weights, racks and benches, cables and machines, bodyweight stations, and other gear). Quick presets cover Bodyweight only, Home dumbbells, Home gym, and a Full commercial gym. You can save more than one setup (for example “Home” and “Gym”) and pick which one applies when you generate a workout.
 
+## Weighted workouts
+If your setup has loaded gear (dumbbells, barbell, EZ/trap bar, kettlebells, Smith machine, cables, or any selection machine), generated workouts are built around it. Loaded exercises come first and bodyweight moves are kept for core, for muscles nothing in your setup can load, and for short top-ups. Each session is also spread across the different machines and bars you have instead of repeating one. Bodyweight-only, bands-only and bodyweight-station setups work as before. You choose the actual weight yourself; the log and the overload tips are unchanged.
+
 ## Files
 - `index.html`, `styles.css` – shell + design (dark mode follows the system, or set it in Profile)
 - `data.js` – built-in exercise library (muscles, required equipment, difficulty, form cue)

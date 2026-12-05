@@ -1,6 +1,6 @@
 /* Simple offline cache for FitForge. Bump CACHE when app files change.
    Exercise photos are cached on first view in a separate store, not precached. */
-var CACHE = 'fitforge-v3';
+var CACHE = 'fitforge-v4';
 var IMG_CACHE = 'fitforge-images-v1';
 var FILES = ['./', './index.html', './styles.css', './data.js', './engine.js', './demos.js', './app.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', function (e) {
