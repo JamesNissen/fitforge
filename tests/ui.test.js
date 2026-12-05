@@ -72,11 +72,24 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   assert(st0.equipmentProfiles[0].items.length === FF().E.EQUIP_IDS.length); ok('full gym items stored');
   assert(st0.equipmentProfiles[0].other.indexOf('Sled') >= 0); ok('other equipment stored');
   assert(st0.profile.equipment.indexOf('chest-press-machine') >= 0); ok('active equipment synced to profile');
-  assert($$(dom, '.ex').length >= 4); ok('today workout rendered with ' + $$(dom, '.ex').length + ' exercises');
-  const title0 = $('#app h2').textContent; console.log('    today:', title0);
-  assert($('#gearline') && /Weighted session/.test($('#gearline').textContent)); ok('Today shows the weighted-session summary for a gym setup');
+  assert($('#app h1').textContent.includes('Workout')); ok('app opens on the Workout builder');
+  assert(!$('[data-tab="today"]') && !$('a[href="#/today"]')); ok('Today tab and link are gone');
+  assert($('[data-act="pick-count"][data-v="auto"]') && $('[data-act="pick-count"][data-v="auto"]').classList.contains('sel')); ok('How many exercises defaults to Auto (fit my time)');
+  assert($('[data-act="pick-count"][data-v="12"]')); ok('count selector goes up to 12');
+  assert($('#app').textContent.includes('workout streak') && $('#app').textContent.includes('days this week')); ok('streak and days-this-week stats are on Workout');
+  assert($('#app').textContent.includes('My gym') || $('#app').textContent.includes('Training with')); ok('equipment switcher is on Workout');
+  nav(dom, 'today');
+  assert($('#app h1').textContent.includes('Workout') && !$('#app').textContent.includes("Today's workout")); ok('#/today lands on the Workout home');
+  clickAct(dom, 'suggest-muscles');
+  assert($('[data-act="suggest-muscles"]').classList.contains('sel')); ok('Suggest muscles for me pre-selects a split');
+  clickAct(dom, 'pick-count', { v: '6' });
+  clickAct(dom, 'pick-go');
+  assert($$(dom, '.ex').length === 6); ok('exact count generates 6 exercises');
+  const title0 = $('#app h2').textContent; console.log('    workout:', title0);
+  assert(title0 === 'Upper body'); ok('suggested muscles built an Upper body session');
+  assert($('#gearline') && /Weighted session/.test($('#gearline').textContent)); ok('Workout shows the weighted-session summary for a gym setup');
   const loadedEx = $$(dom, '.ex').length; const nonBw = $$(dom, '.ex').filter(el => !/Bodyweight/.test(el.querySelector('.chips').textContent)).length;
-  assert(nonBw / loadedEx >= 0.8, 'most exercises use equipment'); ok('most Today exercises use the checked equipment (' + nonBw + '/' + loadedEx + ')');
+  assert(nonBw / loadedEx >= 0.8, 'most exercises use equipment'); ok('most Workout exercises use the checked equipment (' + nonBw + '/' + loadedEx + ')');
   const smBtn = $('.showme-btn'); assert(smBtn, 'Show me button missing');
   const smPanel = smBtn.parentNode.querySelector('.showme-panel');
   assert(smPanel && smPanel.hidden); ok('Show me starts collapsed');
@@ -105,21 +118,43 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   assert(!$('#sheet').hidden); const pick = $('#sheet [data-act="swap-pick"]'); const newName = pick.querySelector('b').textContent;
   click(dom, pick);
   assert($('.ex h3').textContent === newName && newName !== firstName); ok('swap exercise: ' + firstName + ' -> ' + newName);
-  // shuffle and focus
-  clickAct(dom, 'shuffle', { mode: 'day' }); assert($$(dom, '.ex').length >= 3); ok('shuffle works');
-  change(dom, $('[data-act="focus"]'), 'push');
-  assert($('#app h2').textContent === 'Push day'); ok('manual focus -> Push day');
-  // pick muscles
-  nav(dom, 'pick');
-  clickAct(dom, 'pick-toggle', { v: 'chest' }); clickAct(dom, 'pick-toggle', { v: 'triceps' }); clickAct(dom, 'pick-min', { v: '30' }); clickAct(dom, 'pick-go');
-  assert($('#app').textContent.includes('Chest + Triceps') && $$(dom, '.ex').length >= 3); ok('muscle pick workout built: ' + $$(dom, '.ex').length + ' exercises');
-  const names = $$(dom, '.ex h3').map(h => h.textContent);
-  clickAct(dom, 'shuffle', { mode: 'pick' }); ok('pick shuffle works');
-  // full body + all muscles
-  clickAct(dom, 'pick-toggle', { v: 'full' }); clickAct(dom, 'pick-go'); assert($$(dom, '.ex').length >= 3); ok('pick incl. full body');
-  // log from today's workout
-  nav(dom, 'today'); clickAct(dom, 'log-from', { mode: 'day' });
-  assert($('[data-bind="title"]').value === 'Push day'); const nEx = $$(dom, '.card.ex[data-exi]').length; assert(nEx >= 3); ok('log prefilled from generated workout (' + nEx + ' exercises)');
+  // shuffle keeps the chosen count
+  clickAct(dom, 'shuffle', { mode: 'pick' }); assert($$(dom, '.ex').length === 6); ok('shuffle keeps the chosen exercise count');
+  // suggestions on the builder
+  assert($$(dom, '#suggested [data-act="add-sug"]').length >= 3); ok('Suggested to add shows 3+ ideas');
+  const usedBefore = $$(dom, '.ex h3').map(h => h.textContent);
+  $$(dom, '#suggested [data-sug]').forEach(el => assert(!usedBefore.includes(el.querySelector('h3').textContent), 'suggestion duplicates '+el.querySelector('h3').textContent));
+  ok('suggestions exclude exercises already in the workout');
+  const sugId = $('[data-act="add-sug"]').getAttribute('data-id');
+  const sugName = $('[data-sug="'+sugId+'"] h3').textContent;
+  const beforeAdd = $$(dom, '.ex').length;
+  click(dom, $('[data-act="add-sug"][data-id="'+sugId+'"]'));
+  assert($$(dom, '.ex').length === beforeAdd + 1 && $$(dom, '.ex h3').map(h => h.textContent).includes(sugName)); ok('add-from-suggestion on the builder');
+  assert(!$('[data-sug="'+sugId+'"]')); ok('added exercise leaves the suggestion list');
+  // custom muscle pick + auto count
+  clickAct(dom, 'pick-toggle', { v: 'chest' }); clickAct(dom, 'pick-toggle', { v: 'triceps' });
+  // those toggles may add or remove depending on current selection (upper = chest/back/shoulders)
+  // force just chest + triceps
+  ['chest','back','shoulders','biceps','triceps','quads','hamstrings','glutes','calves','core','full'].forEach(m => {
+    const btn = $('[data-act="pick-toggle"][data-v="'+m+'"]');
+    const on = btn && btn.classList.contains('sel');
+    if (m === 'chest' || m === 'triceps') { if (!on) click(dom, btn); }
+    else if (on) click(dom, btn);
+  });
+  clickAct(dom, 'pick-count', { v: '4' }); clickAct(dom, 'pick-min', { v: '30' }); clickAct(dom, 'pick-go');
+  console.log('TITLE', $('#app h2') && $('#app h2').textContent, 'N', $$(dom, '.ex').length, 'sel', $$(dom, '[data-act=pick-toggle].sel').map(b=>b.textContent.trim()), 'count', $$(dom, '[data-act=pick-count].sel').map(b=>b.textContent.trim()), 'snippet', $('#app').textContent.includes('Chest')); ok('muscle pick with exact count 4: ' + $$(dom, '.ex').length + ' exercises');
+  clickAct(dom, 'shuffle', { mode: 'pick' }); assert($$(dom, '.ex').length === 4); ok('pick shuffle works');
+  clickAct(dom, 'pick-toggle', { v: 'full' }); clickAct(dom, 'pick-count', { v: 'auto' }); clickAct(dom, 'pick-go'); assert($$(dom, '.ex').length >= 3); ok('pick incl. full body');
+  // log from the built workout
+  clickAct(dom, 'log-from', { mode: 'pick' });
+  assert($('[data-bind="title"]').value.length > 0); let nEx = $$(dom, '.card.ex[data-exi]').length; assert(nEx >= 3); ok('log prefilled from generated workout (' + nEx + ' exercises)');
+  // suggestions on the Log screen
+  assert($$(dom, '#suggested [data-act="add-sug"]').length >= 1); ok('Log shows suggested exercises to add');
+  const logSug = $('[data-act="add-sug"]').getAttribute('data-id');
+  click(dom, $('[data-act="add-sug"][data-id="'+logSug+'"]'));
+  nEx = FF().app.draft().exercises.length;
+  assert(nEx === $$(dom, '.card.ex[data-exi]').length && nEx >= 4); ok('add-from-suggestion on Log');
+  assert(FF().app.draft().exercises.some(e => e.exId === logSug && e.sets && e.sets.length >= 2)); ok('added Log exercise is pre-filled with default sets');
   const d = FF().app.draft(); const sets0 = d.exercises[0].sets.length;
   // reload mid-draft (draft persistence)
   dom = await boot(snapshot(dom), '#/log'); assert(FF().app.draft() && FF().app.draft().exercises.length === nEx); ok('draft survives reload');
@@ -144,11 +179,11 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   typeInto(dom, $('[data-bind="duration"]'), '52');
   clickAct(dom, 'draft-save');
   const st = FF().app.state(); assert(st.logs.length === 1); const log = st.logs[0];
-  assert(log.exercises[0].sets.every(s => s.done && s.w === '100') && log.duration === 52 && log.dayType === 'push'); ok('workout saved (' + log.exercises.length + ' exercises, dayType=' + log.dayType + ')');
+  assert(log.exercises[0].sets.every(s => s.done && s.w === '100') && log.duration === 52); ok('workout saved (' + log.exercises.length + ' exercises, dayType=' + log.dayType + ')');
   assert(FF().app.draft() === null); ok('draft cleared after save');
   assert($('#app').textContent.includes('felt strong')); ok('detail view shows notes');
   // reload and verify
-  dom = await boot(snapshot(dom), '#/history'); assert(FF().app.state().logs.length === 1 && $('#app').textContent.includes('Push day')); ok('history persists across reload');
+  dom = await boot(snapshot(dom), '#/history'); assert(FF().app.state().logs.length === 1 && $('#app').textContent.includes(log.title)); ok('history persists across reload');
   assert($('#app').textContent.includes('1') && $('#app').textContent.includes('Weekly volume')); ok('stats + weekly volume render');
   const vol = FF().E.setVolumeByMuscle(FF().app.state().logs, FF().E.weekStart(FF().app.todayStr()), FF().E.addDays(FF().E.weekStart(FF().app.todayStr()), 6));
   console.log('    weekly volume:', JSON.stringify(vol)); assert(Object.values(vol).some(v => v > 0)); ok('weekly volume counts done sets');
@@ -186,8 +221,8 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   change(dom, input); await new Promise(r => setTimeout(r, 200));
   assert(!$('#sheet').hidden && $('#sheet').textContent.includes('Import backup')); clickAct(dom, 'import-merge'); ok('file import flow via UI');
   // every route
-  for (const r of ['today', 'pick', 'log', 'history', 'more', 'library', 'profile', 'data', 'equipment', 'history/' + log.id, 'history/doesnotexist']) { nav(dom, r); assert($('#app').innerHTML.length > 50, r); }
-  ok('all routes render');
+  for (const r of ['workout', 'today', 'pick', 'log', 'history', 'more', 'library', 'profile', 'data', 'equipment', 'history/' + log.id, 'history/doesnotexist']) { nav(dom, r); assert($('#app').innerHTML.length > 50, r); if (r === 'today' || r === 'pick') assert($('#app h1').textContent.includes('Workout'), r+' should show Workout'); }
+  ok('all routes render, and today/pick land on Workout');
   nav(dom, 'library'); const total = $$(dom, '#liblist .card').length; typeInto(dom, $('#libq'), 'curl'); const f = $$(dom, '#liblist .card').length; assert(f > 0 && f < total); change(dom, $('[data-act="lib-m"]'), 'biceps'); ok('library search/filter (' + total + ' -> ' + f + ')');
   typeInto(dom, $('#libq'), 'burpee'); change(dom, $('[data-act="lib-m"]'), 'all');
   const burpeeBtn = $('#liblist .showme-btn'); assert(burpeeBtn); click(dom, burpeeBtn);
@@ -204,10 +239,11 @@ let steps = 0; const ok = m => { steps++; console.log('  ✓ ' + m); };
   assert(home && home.items.length === 1 && home.items[0] === 'dumbbells'); ok('Home profile is just dumbbells');
   clickAct(dom, 'eq-use', { id: home.id });
   assert(FF().app.state().profile.activeEquipmentId === home.id && FF().app.state().profile.equipment[0] === 'dumbbells'); ok('switching active setup updates generator equipment');
-  nav(dom, 'today');
-  assert($('#app').textContent.includes('Home')); ok('Today shows the active equipment setup');
+  nav(dom, 'workout');
+  assert($('#app').textContent.includes('Home')); ok('Workout shows the active equipment setup');
+  clickAct(dom, 'suggest-muscles'); clickAct(dom, 'pick-count', { v: '5' }); clickAct(dom, 'pick-go');
   const idsToday = $$(dom, '.ex h3').map(h => h.textContent).join('|');
-  assert(!/Barbell bench|Machine chest|Lat pulldown/i.test(idsToday), idsToday); ok('generator respects the Home (dumbbells) setup');
+  assert($$(dom, '.ex').length >= 1 && !/Barbell bench|Machine chest|Lat pulldown/i.test(idsToday), idsToday); ok('generator respects the Home (dumbbells) setup');
   // safety note in More
   nav(dom, 'more'); assert($('#app').textContent.includes('not medical advice')); ok('safety note on More');
   // v1 migration

@@ -164,6 +164,67 @@ console.log('workouts checked', n, 'failures', bad, 'min exercises', minEx, 'com
   console.log('weighted-workout checks done, failures so far', bad);
 })();
 
+
+// ---------- exact exercise counts + suggestions ----------
+(function countAndSuggestChecks(){
+  const today = '2026-12-05';
+  let sessions = 0, shortOk = 0;
+  const setups = [];
+  Object.keys(E.PRESETS).forEach(k => setups.push({ name: 'preset:'+k, items: E.PRESETS[k].items.slice() }));
+  [['dumbbells'],['barbell'],['gym'],['kettlebells'],['dumbbells','barbell']].forEach(o => setups.push({ name: 'legacy-'+o.join('+'), items: E.migrateOldEquipment(o) }));
+  for (let i = 0; i < 16; i++) { const r = mulberry32(440 + i * 11); setups.push({ name: 'crand-'+i, items: E.EQUIP_IDS.filter(() => r() < 0.3) }); }
+  setups.forEach(c => {
+    const prof = { level: 'intermediate', goal: 'muscle', minutes: 45, equipment: c.items, days: 4 };
+    const eqs = E.equipSet(c.items);
+    [1, 3, 5, 8, 12].forEach(n => {
+      ['chest','back','quads'].forEach(m => {
+        const w = E.generatePick(prof, [m], [], today, { count: n });
+        sessions++;
+        if (!w) { fail(c.name+' count '+n+' '+m+': null'); return; }
+        if (w.exercises.length > n) fail(c.name+' count '+n+' '+m+': too many '+w.exercises.length);
+        if (w.exercises.length !== n) {
+          if (!w.shortNote) fail(c.name+' count '+n+' '+m+': short '+w.exercises.length+' without a note');
+          else shortOk++;
+        }
+        const ids = new Set();
+        w.exercises.forEach(e => {
+          const ex = E.BYID[e.id];
+          if (!ex) return fail('unknown '+e.id);
+          if (ids.has(e.id)) fail('dup '+e.id+' in exact count');
+          ids.add(e.id);
+          if (!E.isAvailable(ex, eqs)) fail('unavailable '+e.id+' in count workout '+c.name);
+        });
+      });
+    });
+    // suggestions: no dups, available gear only
+    const built = E.generatePick(prof, ['chest','triceps'], [], today, { count: 5 });
+    if (built && built.exercises.length) {
+      const used = built.exercises.map(e => e.id);
+      const adds = E.suggestAdds(prof, used, ['chest','triceps'], [], { n: 5, seed: 9, today });
+      if (adds.length > 5) fail('too many suggestions');
+      adds.forEach(ex => {
+        if (used.indexOf(ex.id) >= 0) fail('suggestion duplicates workout: '+ex.id);
+        if (!E.isAvailable(ex, eqs)) fail('suggestion uses missing gear: '+ex.id+' '+c.name);
+      });
+      if (adds.length) {
+        const w2 = E.appendExercise(JSON.parse(JSON.stringify(built)), adds[0].id, prof);
+        if (w2.exercises.length !== built.exercises.length + 1) fail('append did not grow the workout');
+      }
+    }
+  });
+  const sm = E.suggestMuscles({ level: 'intermediate', goal: 'muscle', minutes: 45, equipment: E.PRESETS['full-gym'].items, days: 4 }, [], today);
+  expect(sm.type === 'upper' && sm.muscles.indexOf('chest') >= 0, 'suggest muscles for a fresh 4-day split starts with upper: '+JSON.stringify(sm));
+  const gym = { level: 'intermediate', goal: 'muscle', minutes: 45, equipment: E.PRESETS['full-gym'].items, days: 4 };
+  const w5 = E.generatePick(gym, ['chest','triceps'], [], today, { count: 5 });
+  expect(w5.exercises.length === 5, 'full gym chest+triceps count 5');
+  const adds = E.suggestAdds(gym, w5.exercises.map(e => e.id), ['chest','triceps'], [], { n: 5, seed: 3 });
+  expect(adds.length >= 3 && adds.length <= 5, '3-5 suggestions on a full gym');
+  expect(adds.every(ex => w5.exercises.every(e => e.id !== ex.id)), 'suggestions exclude workout exercises');
+  expect(adds.every(ex => E.isAvailable(ex, E.equipSet(gym.equipment))), 'suggestions only use available gear');
+  console.log('exact-count + suggestion checks:', sessions, 'sessions,', shortOk, 'short-with-note, failures', bad);
+})();
+
+
 // split choice (equipment list is unused here, but must be valid)
 const prof = { level:'intermediate', goal:'muscle', minutes:45, equipment: E.PRESETS['full-gym'].items, days:6 };
 const done = (date, dayType, ms) => ({ id:date, date, dayType, createdAt: 1, exercises: ms.map(m => ({ exId:'x', name:'x', p:[m], s:[], sets:[{done:true,w:1,r:1}] })) });

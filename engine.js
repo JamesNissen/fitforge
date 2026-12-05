@@ -357,6 +357,11 @@
     var budget = (dur - warm) * 60;
     var chosen = [], total = 0, maxCount = MAXCOUNT[dur];
     var minCount = Math.min(opts.minCount || 3, maxCount + 2);
+    var exact = opts.count > 0;
+    if (exact) {
+      minCount = maxCount = Math.max(1, Math.min(12, opts.count | 0));
+      budget = 1e9;
+    }
     var skipped = [];
     function tryAdd(slot, final) {
       var ex = pickExercise(slot, ctx);
@@ -377,9 +382,12 @@
       if (chosen.length >= Math.max(maxCount, minCount)) break;
       if (!tryAdd(slots[i]) && ctx.weighted && slots[i].m !== 'core') skipped.push(slots[i]);
     }
-    // Pass 2: only if the session would be too short, top up with the best remaining move.
+    // Pass 2: top up with the best remaining move if the session is short.
+    // When the user asked for an exact count on a weighted setup, do not pad with bodyweight.
     ctx.strict = false;
-    for (var k = 0; k < skipped.length && chosen.length < minCount; k++) tryAdd(skipped[k]);
+    if (!exact || !ctx.weighted) {
+      for (var k = 0; k < skipped.length && chosen.length < minCount; k++) tryAdd(skipped[k]);
+    }
     // trim sets if over budget
     var guard = 100;
     while (total > budget * 1.05 && guard-- > 0) {
@@ -511,13 +519,39 @@
     var depth = 4;
     for (var d = 1; d < depth; d++) ms.forEach(function (m) { if (PICK_SLOTS[m][d]) slots.push(PICK_SLOTS[m][d]); });
     if (wantFull) DAYS[fullType].slots.forEach(function (s) { if (s.k === 'i') slots.push(s); });
-    var seed = hashStr(today + ':pick:' + sel.join(',') + ':' + (opts.variant || 0) + profile.level + profile.goal);
+    var count = opts.count > 0 ? Math.max(1, Math.min(12, opts.count | 0)) : 0;
+    var wantSlots = count ? Math.max(count * 3, 16) : 16;
+    var cycle = 0, isoOnly = { biceps: 1, triceps: 1, calves: 1, core: 1 };
+    var extraPat = { chest: 'hpush', back: 'hpull', shoulders: 'vpush', quads: 'squat', hamstrings: 'hinge', glutes: 'bridge' };
+    var poolMs = ms.slice();
+    if (wantFull) ['quads', 'chest', 'back', 'hamstrings', 'shoulders', 'glutes'].forEach(function (m) { if (poolMs.indexOf(m) < 0) poolMs.push(m); });
+    while (slots.length < wantSlots && poolMs.length && cycle < 40) {
+      poolMs.forEach(function (m) {
+        var kind = isoOnly[m] ? 'i' : (cycle % 3 === 0 ? 'c' : 'i');
+        var pat = (!isoOnly[m] && cycle % 2 === 0) ? (extraPat[m] || '') : '';
+        slots.push(S(m, kind, pat));
+      });
+      cycle++;
+    }
+    var seed = hashStr(today + ':pick:' + sel.join(',') + ':' + (opts.variant || 0) + profile.level + profile.goal + ':c' + count);
     var minutes = opts.minutes || profile.minutes;
-    var w = buildFromSlots(slots, profile, { seed: seed, recent: recentMap(logs, 2), minCount: Math.min(Math.max(3, mandatory.length), 9), minutes: minutes });
-    w.id = 'pick-' + today + '-' + sel.join('-') + '-' + (opts.variant || 0);
-    w.mode = 'pick'; w.type = 'pick'; w.pick = sel.slice();
-    w.title = sel.map(function (m) { return MUSCLE_LABEL[m]; }).join(' + ');
-    w.sub = 'Custom muscle focus'; w.advice = ''; w.date = today; w.variant = opts.variant || 0;
+    var w = buildFromSlots(slots, profile, { seed: seed, recent: recentMap(logs, 2), minCount: count ? count : Math.min(Math.max(3, mandatory.length), 9), minutes: minutes, count: count || undefined });
+    w.id = 'pick-' + today + '-' + sel.join('-') + '-' + (opts.variant || 0) + (count ? '-n' + count : '');
+    w.mode = 'pick'; w.pick = sel.slice();
+    if (opts.type && DAYS[opts.type]) {
+      w.type = opts.type; w.title = DAYS[opts.type].title; w.sub = DAYS[opts.type].sub;
+    } else {
+      w.type = 'pick';
+      w.title = sel.slice().sort(function (a, b) {
+        if (a === 'full') return 1; if (b === 'full') return -1;
+        return MUSCLE_ORDER.indexOf(a) - MUSCLE_ORDER.indexOf(b);
+      }).map(function (m) { return MUSCLE_LABEL[m]; }).join(' + ');
+      w.sub = 'Custom muscle focus';
+    }
+    w.advice = ''; w.date = today; w.variant = opts.variant || 0; w.wanted = count || null;
+    if (count && w.exercises.length < count) {
+      w.shortNote = 'Could only find ' + w.exercises.length + ' exercise' + (w.exercises.length === 1 ? '' : 's') + ' for this gear and these muscles.';
+    }
     var last = lastTrainedDays(logs, today), tired = [];
     ms.forEach(function (m) { if (last[m] !== undefined && last[m] < 2) tired.push(MUSCLE_LABEL[m].toLowerCase()); });
     if (tired.length) w.advice = 'Heads up: you trained ' + tired.join(', ') + ' in the last 2 days. Go a bit lighter if they still feel sore.';
@@ -551,6 +585,99 @@
     workout.exercises[idx] = { id: ex.id, k: old.k, main: old.main, sets: Math.min(old.sets, r.sets) || r.sets, reps: r.reps, secs: r.secs, timed: r.timed, rest: r.rest, rpe: r.rpe, tempo: r.tempo, note: r.note, slotM: old.slotM };
     workout.estMin = estMinutes(workout);
     return workout;
+  }
+
+  function suggestMuscles(profile, logs, today) {
+    var choice = chooseDay(profile, logs, today);
+    return { type: choice.type, title: DAYS[choice.type].title, sub: DAYS[choice.type].sub, muscles: keyMuscles(choice.type).slice(), advice: choice.advice };
+  }
+
+  function suggestAdds(profile, usedIds, muscles, logs, opts) {
+    opts = opts || {};
+    var want = Math.max(1, Math.min(8, opts.n || 5));
+    var eqs = equipSet(profile.equipment);
+    var used = {};
+    (usedIds || []).forEach(function (id) { if (id) used[id] = 1; });
+    (opts.exclude || []).forEach(function (id) { if (id) used[id] = 1; });
+    var focus = (muscles || []).filter(function (m) { return m && m !== 'full' && MUSCLES.indexOf(m) >= 0; });
+    if (!focus.length) focus = MUSCLES.slice();
+    var inW = {}; MUSCLES.forEach(function (m) { inW[m] = 0; });
+    (usedIds || []).forEach(function (id) {
+      var ex = BYID[id]; if (!ex) return;
+      (ex.p || []).forEach(function (m) { if (inW[m] !== undefined) inW[m]++; });
+    });
+    var today = opts.today || dateStr();
+    var vol = setVolumeByMuscle(logs || [], weekStart(today), addDays(weekStart(today), 6));
+    var cap = LEVELS.indexOf(profile.level) + 1;
+    var targetD = [1, 2, 2.6][Math.max(0, cap - 1)];
+    var rng = mulberry32((opts.seed || 1) >>> 0);
+    var wtd = hasWeightedGear(eqs);
+    var p = { level: profile.level, goal: profile.goal, minutes: profile.minutes };
+    function score(e) {
+      var s = 0, hits = 0, under = 0;
+      (e.p || []).forEach(function (m) {
+        if (focus.indexOf(m) >= 0) { hits++; under += 3 - Math.min(3, inW[m] || 0); }
+        if (vol[m] !== undefined) s += (8 - Math.min(8, vol[m])) * 0.12;
+      });
+      if (hits) s += hits * 1.4 + under * 0.9;
+      else s -= 2.5;
+      if (wtd && isWeighted(e, eqs)) s += 2.8;
+      else if (wtd && e.p[0] !== 'core') s -= 2.2;
+      s += eqBonus(e, e.k, p);
+      s -= Math.abs(e.d - targetD) * 0.35;
+      if (e.d > cap + 1) s -= 1.2;
+      s += rng() * 0.7;
+      return s;
+    }
+    var pool = LIB.filter(function (e) {
+      return e.pat !== 'cardio' && e.pat !== 'full' && !used[e.id] && isAvailable(e, eqs);
+    });
+    pool.sort(function (a, b) { return score(b) - score(a); });
+    var out = [], seenM = {}, seenG = {};
+    function take(list, needHits) {
+      list.forEach(function (e) {
+        if (out.length >= want) return;
+        var hits = (e.p || []).filter(function (m) { return focus.indexOf(m) >= 0; }).length;
+        if (needHits && !hits) return;
+        if (wtd && !isWeighted(e, eqs) && e.p[0] !== 'core' && out.length < want - 1) return;
+        var gk = gearKey(e, eqs) || e.eq;
+        var primary = e.p[0];
+        if (seenM[primary] >= 2) return;
+        if (gk && seenG[gk] >= 2 && out.length < want - 1) return;
+        out.push(e);
+        seenM[primary] = (seenM[primary] || 0) + 1;
+        if (gk) seenG[gk] = (seenG[gk] || 0) + 1;
+      });
+    }
+    take(pool, true);
+    if (out.length < want) { seenM = {}; seenG = {}; take(pool, true); }
+    if (out.length < want) take(pool, false);
+    return out;
+  }
+
+  function refreshWorkout(w, profile) {
+    if (!w) return w;
+    var eqs = equipSet((profile && profile.equipment) || []);
+    var muscles = [], gearList = [], loadedN = 0;
+    (w.exercises || []).forEach(function (e) {
+      var ex = BYID[e.id]; if (!ex) return;
+      (ex.p || []).forEach(function (m) { if (muscles.indexOf(m) < 0) muscles.push(m); });
+      var gk = gearKey(ex, eqs);
+      if (gk) { loadedN++; if (gearList.indexOf(gk) < 0) gearList.push(gk); }
+    });
+    muscles.sort(function (a, b) { return MUSCLE_ORDER.indexOf(a) - MUSCLE_ORDER.indexOf(b); });
+    w.muscles = muscles; w.gear = gearList; w.loaded = loadedN;
+    w.weightedSetup = hasWeightedGear(eqs);
+    w.estMin = estMinutes(w);
+    return w;
+  }
+  function appendExercise(w, exId, profile) {
+    var ex = BYID[exId]; if (!ex || !w) return w;
+    var already = (w.exercises || []).some(function (e) { return e.id === exId; });
+    if (already) return w;
+    var r = rx(ex, ex.k || 'i', { level: profile.level, goal: profile.goal, minutes: w.minutes || profile.minutes }, false);
+    w.exercises.push({ id: ex.id, k: ex.k, main: false, sets: r.sets, reps: r.reps, secs: r.secs, timed: r.timed, rest: r.rest, rpe: r.rpe, tempo: r.tempo, note: r.note, slotM: ex.p[0] });
+    return refreshWorkout(w, profile);
   }
 
   // ---------- history helpers ----------
@@ -636,6 +763,7 @@
     migrateOldEquipment: migrateOldEquipment, needText: needText, needTouches: needTouches, hasNeed: hasNeed,
     BYID: BYID, LIB: LIB, splitFor: splitFor, splitName: splitName, equipSet: equipSet, isAvailable: isAvailable,
     generateDay: generateDay, generatePick: generatePick, chooseDay: chooseDay, alternatives: alternatives, swapExercise: swapExercise,
+    keyMuscles: keyMuscles, suggestMuscles: suggestMuscles, suggestAdds: suggestAdds, refreshWorkout: refreshWorkout, appendExercise: appendExercise,
     estMinutes: estMinutes, estSec: estSec, rx: rx,
     WEIGHTED_ITEMS: WEIGHTED_ITEMS, hasWeightedGear: hasWeightedGear, gearKey: gearKey, isWeighted: isWeighted,
     dateStr: dateStr, parseDate: parseDate, daysBetween: daysBetween, addDays: addDays, weekStart: weekStart,

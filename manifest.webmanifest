@@ -1,7 +1,7 @@
 {
   "name": "FitForge – Workout Builder & Log",
   "short_name": "FitForge",
-  "description": "Builds your workout for the day, lets you pick muscles, and logs every set.",
+  "description": "Builds a workout around your gear. Pick your muscles, choose how many exercises, and log every set.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

@@ -6,7 +6,7 @@
   var uidn = 0;
 
   // ---------- storage ----------
-  function fresh() { return { v: 2, profile: null, settings: { unit: 'lb', theme: 'auto' }, logs: [], custom: [], today: null, pick: null, equipmentProfiles: [] }; }
+  function fresh() { return { v: 2, profile: null, settings: { unit: 'lb', theme: 'auto', exCount: 'auto' }, logs: [], custom: [], today: null, pick: null, equipmentProfiles: [] }; }
   var S;
   function migrateState(o) {
     if (!Array.isArray(o.equipmentProfiles)) o.equipmentProfiles = [];
@@ -38,7 +38,7 @@
     var f = fresh();
     if (!o || typeof o !== 'object') return f;
     Object.keys(f).forEach(function (k) { if (o[k] === undefined) o[k] = f[k]; });
-    o.settings = Object.assign({ unit: 'lb', theme: 'auto' }, o.settings || {});
+    o.settings = Object.assign({ unit: 'lb', theme: 'auto', exCount: 'auto' }, o.settings || {});
     if (!Array.isArray(o.logs)) o.logs = [];
     if (!Array.isArray(o.custom)) o.custom = [];
     return migrateState(o);
@@ -81,7 +81,7 @@
   }
 
   // ---------- routing ----------
-  var ui = { weekOffset: 0, form: null, eqForm: null, pickSel: [], pickMin: null, libQ: '', libM: 'all', libEq: 'all', libD: 'all', addQ: '', onboardAck: false, onboardStep: 1, editingEqId: null };
+  var ui = { weekOffset: 0, form: null, eqForm: null, pickSel: [], pickMin: null, pickCount: null, suggestedType: null, addVariant: 0, addExclude: [], libQ: '', libM: 'all', libEq: 'all', libD: 'all', addQ: '', onboardAck: false, onboardStep: 1, editingEqId: null };
   function parts() { return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean); }
   function go(path) { closeSheet(); if (location.hash !== '#/' + path) location.hash = '#/' + path; render(); }
   var lastRouteKey = '';
@@ -92,9 +92,10 @@
     var html, tab;
     if (!S.profile) { html = viewOnboard(); tab = null; }
     else {
-      var r = p[0] || 'today';
+      var r = p[0] || 'workout';
+      if (r === 'today' || r === 'pick') r = 'workout';
       switch (r) {
-        case 'pick': html = viewPick(); tab = 'pick'; break;
+        case 'workout': html = viewWorkout(); tab = 'workout'; break;
         case 'log': html = viewLog(); tab = 'log'; break;
         case 'history': html = p[1] ? viewLogDetail(p[1]) : viewHistory(); tab = 'history'; break;
         case 'more': html = viewMore(); tab = 'more'; break;
@@ -102,10 +103,13 @@
         case 'profile': html = viewProfile(); tab = 'more'; break;
         case 'data': html = viewData(); tab = 'more'; break;
         case 'equipment': html = viewEquipment(); tab = 'more'; break;
-        default: html = viewToday(); tab = 'today';
+        default: html = viewWorkout(); tab = 'workout';
       }
     }
     document.getElementById('app').innerHTML = html;
+    if (S.profile && (p[0] === 'today' || p[0] === 'pick' || !p[0]) && location.hash !== '#/workout') {
+      try { history.replaceState(null, '', location.pathname + location.search + '#/workout'); } catch (err) { location.hash = '#/workout'; }
+    }
     var nav = document.getElementById('nav');
     nav.classList.toggle('hidden', !S.profile);
     Array.prototype.forEach.call(nav.querySelectorAll('a'), function (a) { a.classList.toggle('active', a.getAttribute('data-tab') === tab); });
@@ -247,7 +251,7 @@
         '<div class="sticky"><button class="danger" data-act="eq-cancel" style="flex:0 0 auto">Cancel</button><button class="primary" data-act="eq-save">Save setup</button></div>';
     }
     var cur = activeEquip();
-    var h = '<button class="back" data-act="nav" data-v="more">‹ More</button><h1>Equipment setups</h1><p class="muted">Save every place you train (home, commercial gym, hotel). Pick which one applies on Today and Pick Muscles.</p>';
+    var h = '<button class="back" data-act="nav" data-v="more">‹ More</button><h1>Equipment setups</h1><p class="muted">Save every place you train (home, commercial gym, hotel). Pick which one applies when you build a workout.</p>';
     list.forEach(function (ep) {
       var on = ep.id === cur.id;
       h += '<div class="card"><div class="row spread"><div class="grow"><h3>' + esc(ep.name) + (on ? ' <span class="badge">Active</span>' : '') + '</h3><div class="muted small" style="margin-top:4px">' + esc(eqSummary(ep)) + '</div></div></div>' +
@@ -263,20 +267,6 @@
   }
 
 
-  // ---------- view: Today ----------
-  function getToday(force, opts) {
-    var t = todayStr();
-    opts = opts || {};
-    if (!S.today || S.today.date !== t || force) {
-      var type = opts.type !== undefined ? opts.type : null;
-      var variant = opts.variant || 0;
-      var w = E.generateDay(S.profile, S.logs, t, { type: type || undefined, variant: variant });
-      S.today = { date: t, w: w };
-      save();
-    }
-    return S.today.w;
-  }
-  function loggedFor(w) { return S.logs.filter(function (l) { return l.sourceId === w.id; })[0]; }
   function lastLine(exId) {
     var last = E.lastFor(S.logs, exId, draft && draft.id);
     if (!last) return '';
@@ -356,44 +346,97 @@
     h += '<div class="banner small"><b>How hard?</b> RPE is effort on a 1–10 scale. RPE 7 means about 3 reps left in the tank, RPE 8 about 2, RPE 9 about 1. Rest times are minimums. Cool down with 3–5 minutes of easy walking and gentle stretching.</div>';
     return h;
   }
-  function viewToday() {
-    var w = getToday();
-    var p = S.profile, st = E.streak(S.logs, todayStr());
+  function pickCount() {
+    var c = ui.pickCount != null ? ui.pickCount : S.settings.exCount;
+    if (c === 'auto' || c == null || c === '') return 'auto';
+    c = +c;
+    return (c >= 1 && c <= 12) ? c : 'auto';
+  }
+  function setPickCount(v) {
+    ui.pickCount = v;
+    S.settings.exCount = v;
+    save();
+  }
+  function musclesMatchSuggest(sm) {
+    if (!sm || ui.suggestedType !== sm.type) return false;
+    if (ui.pickSel.length !== sm.muscles.length) return false;
+    return sm.muscles.every(function (m) { return ui.pickSel.indexOf(m) >= 0; });
+  }
+  function viewWorkout() {
+    var p = S.profile, mins = ui.pickMin || p.minutes, count = pickCount();
+    var st = E.streak(S.logs, todayStr());
     var wk = E.weekStart(todayStr()), days = {};
     S.logs.forEach(function (l) { if (l.date >= wk && l.date <= E.addDays(wk, 6)) days[l.date] = 1; });
-    var logged = loggedFor(w);
-    var h = '<div class="hero"><div class="muted small">' + esc(fmtDateLong(todayStr())) + '</div><h1>Today\'s workout</h1><div class="muted small">' + LV_LABEL[p.level] + ' · ' + GOAL_LABEL[p.goal] + ' · ' + p.minutes + ' min · ' + p.days + ' days/week (' + E.splitName(p.days) + ')</div></div>';
+    var h = '<div class="hero"><div class="muted small">' + esc(fmtDateLong(todayStr())) + '</div><h1>Workout</h1><div class="muted small">' + LV_LABEL[p.level] + ' · ' + GOAL_LABEL[p.goal] + ' · ' + p.minutes + ' min · ' + p.days + ' days/week (' + E.splitName(p.days) + ')</div></div>';
     h += '<div class="stats" style="margin-top:10px"><div class="stat"><b>' + (st.alive ? st.count : 0) + '</b><span>🔥 workout streak</span></div><div class="stat"><b>' + Object.keys(days).length + '/' + p.days + '</b><span>days this week</span></div><div class="stat"><b>' + S.logs.length + '</b><span>total workouts</span></div></div>';
     h += equipSwitcher();
-    if (w.advice) h += '<div class="banner warn">' + esc(w.advice) + '</div>';
-    if (logged) h += '<div class="banner">✅ You logged this workout today. Nice work.</div>';
-    h += '<div class="row wrap" style="margin-top:12px"><div class="grow"><label class="field" style="margin-top:0">Focus today</label><select data-act="focus">' +
-      '<option value="">Auto (' + esc(E.DAYS[w.type] ? E.DAYS[w.type].title : '') + ')</option>' + E.DAY_CHOICES.map(function (c) { return '<option value="' + c[0] + '" ' + (S.today.manual === c[0] ? 'selected' : '') + '>' + c[1] + '</option>'; }).join('') + '</select></div>' +
-      '<button style="align-self:flex-end" data-act="shuffle" data-mode="day">↻ New mix</button></div>';
-    h += workoutBody(w, 'day');
-    h += '<div class="sticky"><button class="primary" data-act="log-from" data-mode="day">✏️ Log this workout</button></div>';
+    h += '<div class="card" id="builder"><label class="field" style="margin-top:0">Which muscles?</label><div class="chips">';
+    var sug = E.suggestMuscles(p, S.logs, todayStr());
+    var sugOn = musclesMatchSuggest(sug);
+    h += '<button type="button" class="opt ' + (sugOn ? 'sel' : '') + '" style="flex-direction:row;align-items:center;min-height:48px" data-act="suggest-muscles">✨ Suggest muscles for me<small> (' + esc(sug.title) + ')</small></button>';
+    E.MUSCLES.concat(['full']).forEach(function (m) {
+      var on = ui.pickSel.indexOf(m) >= 0;
+      h += '<button type="button" class="opt ' + (on ? 'sel' : '') + '" style="flex-direction:row;align-items:center;min-height:48px" data-act="pick-toggle" data-v="' + m + '">' + (on ? '✓ ' : '') + ML(m) + '</button>';
+    });
+    h += '</div>';
+    if (sugOn && sug.advice) h += '<div class="banner warn" style="margin-top:10px">' + esc(sug.advice) + '</div>';
+    h += '<label class="field">Time available</label><div class="opts four">';
+    E.DURATIONS.forEach(function (d) { h += '<button type="button" class="opt ' + (+mins === d ? 'sel' : '') + '" data-act="pick-min" data-v="' + d + '">' + d + ' min</button>'; });
+    h += '</div><label class="field" id="ex-count-label">How many exercises</label><div class="opts count" role="group" aria-labelledby="ex-count-label">';
+    h += '<button type="button" class="opt auto ' + (count === 'auto' ? 'sel' : '') + '" data-act="pick-count" data-v="auto">Auto (fit my time)</button>';
+    for (var n = 1; n <= 12; n++) h += '<button type="button" class="opt ' + (count === n ? 'sel' : '') + '" data-act="pick-count" data-v="' + n + '">' + n + '</button>';
+    h += '</div><button type="button" class="primary block" style="margin-top:14px" data-act="pick-go" ' + (ui.pickSel.length ? '' : 'disabled') + '>Build my workout</button></div>';
+    var pk = S.pick && S.pick.date === todayStr() ? S.pick.w : null;
+    if (pk) {
+      h += '<div class="row" style="margin-top:6px"><button type="button" class="small" data-act="shuffle" data-mode="pick">↻ New mix</button></div>';
+      if (pk.shortNote) h += '<div class="banner warn">' + esc(pk.shortNote) + '</div>';
+      h += workoutBody(pk, 'pick');
+      h += suggestAddsHTML(pk.exercises.map(function (e) { return e.id; }), pk.pick || pk.muscles, 'pick');
+      h += '<div class="sticky"><button type="button" class="primary" data-act="log-from" data-mode="pick">✏️ Log this workout</button></div>';
+    }
     h += '<p class="small muted" style="text-align:center">Not medical advice. Stop if you feel pain.</p>';
     return h;
   }
-
-  // ---------- view: Pick muscles ----------
-  function viewPick() {
-    var p = S.profile, mins = ui.pickMin || p.minutes;
-    var h = '<div class="hero"><h1>Pick your muscles</h1><p class="muted">Choose one or more and I\'ll build a session for just those.</p></div>' + equipSwitcher() + '<div class="card"><div class="chips">';
-    E.MUSCLES.concat(['full']).forEach(function (m) {
-      var on = ui.pickSel.indexOf(m) >= 0;
-      h += '<button class="opt ' + (on ? 'sel' : '') + '" style="flex-direction:row;align-items:center;min-height:48px" data-act="pick-toggle" data-v="' + m + '">' + (on ? '✓ ' : '') + ML(m) + '</button>';
+  function suggestAddsHTML(usedIds, muscles, mode) {
+    var list = E.suggestAdds(S.profile, usedIds, muscles, S.logs, { n: 5, seed: (ui.addVariant || 0) + 17, today: todayStr(), exclude: ui.addExclude || [] });
+    var h = '<div class="card adds" id="suggested"><div class="row spread"><h2 style="margin:0">Suggested to add</h2>';
+    if (list.length) h += '<button type="button" class="small" data-act="more-adds" data-mode="' + mode + '">More suggestions</button>';
+    h += '</div><p class="muted small">These fit your gear and fill in muscles that still have room.</p>';
+    if (!list.length) h += '<p class="muted small">No more unused exercises fit this setup. Search the library below.</p>';
+    list.forEach(function (ex) {
+      h += '<div class="add-card" data-sug="' + esc(ex.id) + '"><div class="row spread"><div class="grow"><h3>' + esc(ex.n) + '</h3><div class="chips" style="margin-top:6px">' + (ex.p || []).map(function (m) { return chip(ML(m), 'p'); }).join('') + chip(E.needText(ex)) + '</div></div>';
+      h += '<button type="button" class="small primary" data-act="add-sug" data-mode="' + mode + '" data-id="' + esc(ex.id) + '">＋ Add</button></div>';
+      h += showMeHTML(ex.id) + '</div>';
     });
-    h += '</div><label class="field">Time available</label><div class="opts four">';
-    E.DURATIONS.forEach(function (d) { h += '<button class="opt ' + (+mins === d ? 'sel' : '') + '" data-act="pick-min" data-v="' + d + '">' + d + ' min</button>'; });
-    h += '</div><button class="primary block" style="margin-top:14px" data-act="pick-go" ' + (ui.pickSel.length ? '' : 'disabled') + '>Build my workout</button></div>';
-    var pk = S.pick && S.pick.date === todayStr() ? S.pick.w : null;
-    if (pk) {
-      h += '<div class="row" style="margin-top:6px"><button class="small" data-act="shuffle" data-mode="pick">↻ New mix</button></div>';
-      h += workoutBody(pk, 'pick');
-      h += '<div class="sticky"><button class="primary" data-act="log-from" data-mode="pick">✏️ Log this workout</button></div>';
-    }
+    h += '<button type="button" class="block" data-act="add-ex" data-mode="' + mode + '" style="margin-top:10px">Search the library to add any exercise</button></div>';
     return h;
+  }
+  function addToWorkout(id, mode) {
+    var ex = getEx(id);
+    if (!ex) { toast('Could not find that exercise.'); return false; }
+    if (mode === 'log') {
+      if (!draft) { toast('Start a workout first.'); return false; }
+      if (draft.exercises.some(function (e) { return e.exId === id; })) { toast('Already in this workout.'); return false; }
+      var plan = null;
+      if (S.pick && S.pick.w) {
+        var dummy = { exercises: [], minutes: S.pick.w.minutes || S.profile.minutes };
+        E.appendExercise(dummy, id, S.profile);
+        plan = dummy.exercises[0];
+      }
+      draft.exercises.push(exerciseToDraft(ex, plan));
+      saveDraft();
+      return true;
+    }
+    if (!S.pick || !S.pick.w) { toast('Build a workout first.'); return false; }
+    if (S.pick.w.exercises.some(function (e) { return e.id === id; })) { toast('Already in this workout.'); return false; }
+    if (E.BYID[id]) E.appendExercise(S.pick.w, id, S.profile);
+    else {
+      var r = E.rx(ex, ex.k || 'i', S.profile, false);
+      S.pick.w.exercises.push({ id: ex.id, k: ex.k || 'i', main: false, sets: r.sets, reps: r.reps, secs: r.secs, timed: r.timed, rest: r.rest, rpe: r.rpe, tempo: r.tempo, note: r.note, slotM: (ex.p && ex.p[0]) || 'core' });
+      E.refreshWorkout(S.pick.w, S.profile);
+    }
+    save();
+    return true;
   }
 
   // ---------- logger ----------
@@ -419,10 +462,10 @@
   function viewLog() {
     if (!draft) {
       var h = '<div class="hero"><h1>Log a workout</h1><p class="muted">Record what you actually did. Start from a generated workout, repeat a past one, or log freeform.</p></div>';
-      var w = S.today && S.today.date === todayStr() ? S.today.w : null, pk = S.pick && S.pick.date === todayStr() ? S.pick.w : null;
-      h += '<div class="card"><button class="primary block" data-act="log-from" data-mode="day">Use today\'s workout' + (w ? ' (' + esc(w.title) + ')' : '') + '</button>';
-      if (pk) h += '<button class="block" style="margin-top:10px" data-act="log-from" data-mode="pick">Use my picked workout (' + esc(pk.title) + ')</button>';
-      h += '<button class="block" style="margin-top:10px" data-act="log-free">Start a blank / freeform workout</button></div>';
+      var pk = S.pick && S.pick.date === todayStr() ? S.pick.w : null;
+      h += '<div class="card">';
+      if (pk) h += '<button class="primary block" data-act="log-from" data-mode="pick">Use this workout (' + esc(pk.title) + ')</button>';
+      h += '<button class="block"' + (pk ? ' style="margin-top:10px"' : '') + ' data-act="log-free">Start a blank / freeform workout</button></div>';
       var recent = E.sortedLogs(S.logs).slice(0, 3);
       if (recent.length) {
         h += '<h2>Repeat a recent workout</h2>';
@@ -435,7 +478,14 @@
     h2 += '<div class="card"><label class="field" style="margin-top:0">Title</label><input type="text" data-bind="title" value="' + esc(d.title) + '" placeholder="e.g. Push day, Morning run, Legs">' +
       '<div class="row"><div class="grow"><label class="field">Date</label><input type="date" data-bind="date" value="' + esc(d.date) + '"></div><div class="grow"><label class="field">Duration (min)</label><input type="number" inputmode="numeric" data-bind="duration" value="' + esc(d.duration) + '" placeholder="optional"></div></div></div>';
     d.exercises.forEach(function (e, i) { h2 += loggerExercise(e, i); });
-    h2 += '<button class="block" data-act="add-ex">＋ Add exercise</button>';
+    if (!d.editing) {
+      var used = d.exercises.map(function (e) { return e.exId; }).filter(Boolean);
+      var ms = [];
+      d.exercises.forEach(function (e) { (e.p || []).forEach(function (m) { if (ms.indexOf(m) < 0) ms.push(m); }); });
+      if (!ms.length && S.pick && S.pick.muscles) ms = S.pick.muscles.slice();
+      h2 += suggestAddsHTML(used, ms, 'log');
+    }
+    h2 += '<button class="block" data-act="add-ex" data-mode="log">＋ Add exercise</button>';
     h2 += '<label class="field">Workout notes</label><textarea data-bind="notes" placeholder="How did it feel? Anything to remember?">' + esc(d.notes) + '</textarea>';
     h2 += '<div class="sticky"><button class="danger" data-act="draft-discard" style="flex:0 0 auto">' + (d.editing ? 'Cancel' : 'Discard') + '</button><button class="primary" data-act="draft-save">' + (d.editing ? 'Save changes' : 'Save workout') + '</button></div>';
     h2 += '<p class="small muted" style="text-align:center">Your draft is saved automatically on this device. Not medical advice. Stop if you feel pain.</p>';
@@ -462,8 +512,9 @@
     return h + '</div>';
   }
 
-  function openAddExercise() {
+  function openAddExercise(mode) {
     ui.addQ = '';
+    ui.addMode = mode || (draft ? 'log' : 'pick');
     openSheet('<div class="row spread"><h2 style="margin:0">Add exercise</h2><button class="small" data-act="close-sheet">Close</button></div>' +
       '<input type="search" id="addq" placeholder="Search library (e.g. squat, curl, chest)" style="margin:12px 0" autocomplete="off"><div id="addlist"></div>' +
       '<div class="divider"></div><h3>Custom exercise</h3><p class="small muted">Can\'t find it? Create your own (it is saved for next time).</p>' +
@@ -480,7 +531,7 @@
     var el = document.getElementById('addlist');
     if (!el) return;
     el.innerHTML = list.length ? list.map(function (e) {
-      return '<button class="card list-item flat" style="min-height:56px;margin:6px 0;padding:10px 14px" data-act="add-pick" data-id="' + esc(e.id) + '"><b>' + esc(e.n) + '</b><div class="muted small">' + e.p.map(ML).join(', ') + ' · ' + E.needText(e) + (e.custom ? ' · custom' : '') + '</div></button>';
+      return '<button class="card list-item flat" style="min-height:56px;margin:6px 0;padding:10px 14px" data-act="add-pick" data-mode="' + esc(ui.addMode || 'log') + '" data-id="' + esc(e.id) + '"><b>' + esc(e.n) + '</b><div class="muted small">' + e.p.map(ML).join(', ') + ' · ' + E.needText(e) + (e.custom ? ' · custom' : '') + '</div></button>';
     }).join('') : '<div class="empty">No matches. Create a custom exercise below.</div>';
   }
 
@@ -542,7 +593,7 @@
     });
     h += '</div><div class="row spread"><h2 style="margin:12px 0 8px">Workouts</h2><button class="small" data-act="log-past">＋ Log past workout</button></div>';
     var logs = E.sortedLogs(S.logs);
-    if (!logs.length) h += '<div class="card empty">No workouts logged yet.<br>Generate one on the Today tab, then log it here.</div>';
+    if (!logs.length) h += '<div class="card empty">No workouts logged yet.<br>Build one on the Workout tab, then log it here.</div>';
     logs.forEach(function (l) {
       var sets = 0; l.exercises.forEach(function (e) { sets += e.sets.filter(function (s) { return s.done; }).length; });
       var ms = []; l.exercises.forEach(function (e) { (e.p || []).forEach(function (m) { if (ms.indexOf(m) < 0) ms.push(m); }); });
@@ -573,7 +624,7 @@
       h += '<a class="card list-item row" href="#/' + r[0] + '" style="min-height:64px"><span style="font-size:28px">' + r[1] + '</span><div class="grow"><b>' + r[2] + '</b><div class="muted small">' + r[3] + '</div></div><span class="muted">›</span></a>';
     });
     h += '<h2>Safety</h2>' + safetyHTML();
-    h += '<h2>How FitForge decides</h2><div class="card small"><p><b>Split:</b> 1–3 days/week = full body, 4 = upper/lower, 5 = push/pull/legs + upper/lower, 6–7 = push/pull/legs.</p><p><b>Rotation:</b> it looks at what you logged and picks the next session in your split, switching if those muscles were trained in the last 2 days.</p><p><b>Progression:</b> when you hit the top of the rep range on every set, it suggests adding weight next time.</p><p class="muted">All data stays on this device. Use Backup to keep a copy.</p></div>';
+    h += '<h2>How FitForge decides</h2><div class="card small"><p><b>Split:</b> 1–3 days/week = full body, 4 = upper/lower, 5 = push/pull/legs + upper/lower, 6–7 = push/pull/legs.</p><p><b>Rotation:</b> on the Workout tab, tap “Suggest muscles for me” to pre-select the next session in your split, switching if those muscles were trained in the last 2 days.</p><p><b>Progression:</b> when you hit the top of the rep range on every set, it suggests adding weight next time.</p><p class="muted">All data stays on this device. Use Backup to keep a copy.</p></div>';
     h += '<h2>Photo credits</h2><div class="card small"><p>Start- and finish-position photos come from the <a href="https://github.com/yuhonas/free-exercise-db">Free Exercise DB</a> (yuhonas/free-exercise-db), released into the public domain under the <a href="https://unlicense.org">Unlicense</a>. The earlier <a href="https://github.com/wrkout/exercises.json">wrkout/exercises.json</a> dataset it was based on is also Unlicense.</p><p class="muted">Not every exercise has a photo yet. If you tap Show me and see “no picture yet,” follow the cue and steps — we won’t show a photo of a different exercise.</p></div>';
     return h;
   }
@@ -646,13 +697,14 @@
 
   // ---------- actions ----------
   function startFromMode(mode) {
-    var w = mode === 'pick' ? (S.pick && S.pick.date === todayStr() ? S.pick.w : null) : getToday();
+    var w = S.pick && S.pick.date === todayStr() ? S.pick.w : null;
     if (!w) { toast('Build a workout first.'); return; }
     if (draft && draft.exercises.length && !ask('You have an unsaved workout draft. Replace it?')) { go('log'); return; }
     startDraft(draftFromWorkout(w));
   }
   function swapSheet(mode, i) {
-    var w = mode === 'pick' ? S.pick.w : S.today.w;
+    var w = S.pick && S.pick.w;
+    if (!w) { toast('Build a workout first.'); return; }
     var cur = getEx(w.exercises[i].id), alts = E.alternatives(w, i, S.profile);
     openSheet('<div class="row spread"><h2 style="margin:0">Swap ' + esc(cur.n) + '</h2><button class="small" data-act="close-sheet">Close</button></div><p class="muted small">Same muscle (' + cur.p.map(ML).join(', ') + '), using your equipment.</p>' +
       (alts.length ? alts.slice(0, 12).map(function (a) { return '<button class="card list-item flat" style="margin:8px 0" data-act="swap-pick" data-mode="' + mode + '" data-i="' + i + '" data-id="' + esc(a.id) + '"><b>' + esc(a.n) + '</b><div class="muted small">' + E.needText(a) + ' · ' + DIFF_LABEL[a.d] + '</div><div class="cue">' + esc(a.cue) + '</div></button>'; }).join('') : '<div class="empty">No other exercises match your equipment. Add equipment in Profile to unlock more.</div>'));
@@ -711,13 +763,13 @@
         var epid = 'eqp-' + uid();
         S.equipmentProfiles = [{ id: epid, name: ef.name || 'Home', items: (ef.items || []).slice(), other: (ef.other || []).slice() }];
         S.profile = { level: f3.level, goal: f3.goal, minutes: +f3.minutes, days: +f3.days, activeEquipmentId: epid, equipment: (ef.items || []).slice() };
-        S.today = null; ui.form = null; ui.eqForm = null; ui.onboardStep = 1; save(); go('today'); break;
+        S.today = null; ui.form = null; ui.eqForm = null; ui.onboardStep = 1; save(); go('workout'); break;
       }
       case 'profile-save': {
         var f4 = profileForm();
         S.profile.level = f4.level; S.profile.goal = f4.goal; S.profile.minutes = +f4.minutes; S.profile.days = +f4.days;
         if (f4.unit) S.settings.unit = f4.unit; if (f4.theme) S.settings.theme = f4.theme;
-        syncEquipment(); S.today = null; S.pick = null; ui.form = null; applyTheme(); save(); toast('Profile saved'); go('today'); break;
+        syncEquipment(); S.today = null; S.pick = null; ui.form = null; applyTheme(); save(); toast('Profile saved'); go('workout'); break;
       }
       case 'use-eq': {
         S.profile.activeEquipmentId = t.value || v; syncEquipment(); S.today = null; S.pick = null; save(); toast('Using ' + activeEquip().name); render(); break;
@@ -759,13 +811,18 @@
         syncEquipment(); S.today = null; S.pick = null; ui.eqForm = null; save(); toast('Setup saved'); render(); break;
       }
       case 'shuffle': {
-        if (mode === 'pick') { var pw = S.pick.w; S.pick = { date: todayStr(), muscles: S.pick.muscles, variant: S.pick.variant + 1, w: E.generatePick(S.profile, S.pick.muscles, S.logs, todayStr(), { variant: S.pick.variant + 1, minutes: S.pick.minutes }) }; save(); render(); }
-        else { var cw = getToday(); var man = S.today.manual || null; S.today = null; getToday(true, { type: cw.type, variant: cw.variant + 1 }); S.today.manual = man; save(); render(); }
+        if (!S.pick) break;
+        var shOpts = { variant: (S.pick.variant || 0) + 1, minutes: S.pick.minutes };
+        if (S.pick.count && S.pick.count !== 'auto') shOpts.count = S.pick.count;
+        if (S.pick.type) shOpts.type = S.pick.type;
+        S.pick = { date: todayStr(), muscles: S.pick.muscles, variant: shOpts.variant, minutes: S.pick.minutes, count: S.pick.count, type: S.pick.type, w: E.generatePick(S.profile, S.pick.muscles, S.logs, todayStr(), shOpts) };
+        ui.addVariant = 0; ui.addExclude = [];
+        save(); render();
         break;
       }
       case 'swap': swapSheet(mode, i); break;
       case 'swap-pick': {
-        var w = mode === 'pick' ? S.pick.w : S.today.w;
+        var w = S.pick && S.pick.w; if (!w) break;
         E.swapExercise(w, i, id, S.profile); save(); closeSheet(); render(); toast('Swapped'); break;
       }
       case 'close-sheet': closeSheet(); break;
@@ -800,13 +857,46 @@
         t.textContent = '⏸ Pause'; t.setAttribute('aria-pressed', 'true');
         break;
       }
-      case 'pick-toggle': { var k = ui.pickSel.indexOf(v); if (k >= 0) ui.pickSel.splice(k, 1); else ui.pickSel.push(v); render(); break; }
+      case 'pick-toggle': {
+        var k = ui.pickSel.indexOf(v); if (k >= 0) ui.pickSel.splice(k, 1); else ui.pickSel.push(v);
+        ui.suggestedType = null;
+        render(); break;
+      }
       case 'pick-min': ui.pickMin = +v; render(); break;
+      case 'pick-count': {
+        setPickCount(v === 'auto' ? 'auto' : +v);
+        render(); break;
+      }
+      case 'suggest-muscles': {
+        var sm = E.suggestMuscles(S.profile, S.logs, todayStr());
+        ui.pickSel = sm.muscles.slice();
+        ui.suggestedType = sm.type;
+        render(); break;
+      }
       case 'pick-go': {
+        if (!ui.pickSel.length) { toast('Pick at least one muscle.'); break; }
         var mins = ui.pickMin || S.profile.minutes;
-        var pw2 = E.generatePick(S.profile, ui.pickSel, S.logs, todayStr(), { variant: 0, minutes: mins });
+        var count = pickCount();
+        var goOpts = { variant: 0, minutes: mins };
+        if (count !== 'auto') goOpts.count = count;
+        if (ui.suggestedType) goOpts.type = ui.suggestedType;
+        var pw2 = E.generatePick(S.profile, ui.pickSel, S.logs, todayStr(), goOpts);
         if (!pw2) { toast('Pick at least one muscle.'); break; }
-        S.pick = { date: todayStr(), muscles: ui.pickSel.slice(), variant: 0, minutes: mins, w: pw2 }; save(); render(); break;
+        S.pick = { date: todayStr(), muscles: ui.pickSel.slice(), variant: 0, minutes: mins, count: count, type: goOpts.type || null, w: pw2 };
+        ui.addVariant = 0; ui.addExclude = [];
+        save(); render(); break;
+      }
+      case 'add-sug': {
+        if (addToWorkout(id, mode || 'pick')) { toast('Added'); render(); }
+        break;
+      }
+      case 'more-adds': {
+        var shown = [];
+        Array.prototype.forEach.call(document.querySelectorAll('#suggested [data-sug]'), function (el) { shown.push(el.getAttribute('data-sug')); });
+        ui.addExclude = (ui.addExclude || []).concat(shown);
+        ui.addVariant = (ui.addVariant || 0) + 1;
+        render();
+        break;
       }
       case 'log-from': startFromMode(mode); break;
       case 'log-free': startDraft(newDraft()); break;
@@ -824,10 +914,12 @@
         startDraft(d2); break;
       }
       case 'del-log': if (ask('Delete this workout? This cannot be undone.')) { S.logs = S.logs.filter(function (x) { return x.id !== id; }); save(); toast('Deleted'); go('history'); } break;
-      case 'add-ex': openAddExercise(); break;
+      case 'add-ex': openAddExercise(mode); break;
       case 'add-pick': {
         var ex = getEx(id); if (!ex) break;
-        draft.exercises.push(exerciseToDraft(ex, null)); saveDraft(); closeSheet(); render(); toast('Added ' + ex.n); break;
+        var addMode = mode || (draft ? 'log' : 'pick');
+        if (addToWorkout(id, addMode)) { closeSheet(); toast('Added ' + ex.n); render(); }
+        break;
       }
       case 'cmus': { var q = cmus.indexOf(v); if (q >= 0) cmus.splice(q, 1); else cmus.push(v); t.classList.toggle('sel'); break; }
       case 'ctimed': ctimed = +v; Array.prototype.forEach.call(t.parentNode.children, function (c) { c.classList.toggle('sel', c === t); }); break;
@@ -837,7 +929,8 @@
         if (!cmus.length) { toast('Pick at least one muscle.'); break; }
         var c = { id: 'c_' + uid(), n: name, p: cmus.slice(), s: [], eq: 'bodyweight', d: 2, k: 'i', pat: '', cue: 'Custom exercise.', t: !!ctimed, custom: true, need: [] };
         S.custom.push(c); save(); cmus = []; ctimed = 0;
-        draft.exercises.push(exerciseToDraft(c, null)); saveDraft(); closeSheet(); render(); toast('Created ' + name); break;
+        if (addToWorkout(c.id, ui.addMode || (draft ? 'log' : 'pick'))) { closeSheet(); render(); toast('Created ' + name); }
+        break;
       }
       case 'rm-ex': draft.exercises.splice(i, 1); saveDraft(); render(); break;
       case 'add-set': { var es = draft.exercises[i].sets; var lastS = es[es.length - 1] || { w: '' }; es.push({ w: lastS.w, r: '', done: false }); saveDraft(); render(); break; }
@@ -865,7 +958,7 @@
       case 'import-merge': case 'import-replace': {
         var res = importData(FF._pendingImport, act === 'import-merge' ? 'merge' : 'replace');
         FF._pendingImport = null; closeSheet();
-        if (res) toast(res); else { toast('Backup imported ✓'); go(S.profile ? 'history' : 'today'); }
+        if (res) toast(res); else { toast('Backup imported ✓'); go(S.profile ? 'history' : 'workout'); }
         break;
       }
       case 'reset': if (ask('Erase ALL workouts, settings and your profile from this device?') && ask('Really erase everything? Export a backup first if unsure.')) { S = fresh(); draft = null; save(); saveDraft(); ui.form = null; ui.eqForm = null; ui.onboardAck = false; ui.onboardStep = 1; location.hash = '#/'; applyTheme(); render(); } break;
@@ -888,10 +981,6 @@
     if (act === 'use-eq') {
       S.profile.activeEquipmentId = t.value; syncEquipment(); S.today = null; S.pick = null; save(); toast('Using ' + activeEquip().name); render(); return;
     }
-    if (act === 'focus') {
-      var type = t.value || null; S.today.manual = type;
-      var man = S.today.manual; S.today = null; getToday(true, { type: type, variant: 0 }); S.today.manual = man; save(); render(); return;
-    }
     if (act === 'lib-m') { ui.libM = t.value; document.getElementById('liblist').innerHTML = libList(); }
     if (act === 'lib-eq') { ui.libEq = t.value; document.getElementById('liblist').innerHTML = libList(); }
     if (act === 'lib-d') { ui.libD = t.value; document.getElementById('liblist').innerHTML = libList(); }
@@ -913,7 +1002,7 @@
 
   // ---------- boot ----------
   applyTheme();
-  if (!location.hash) { try { history.replaceState(null, '', location.pathname + location.search + '#/today'); } catch (e) { location.hash = '#/today'; } }
+  if (!location.hash) { try { history.replaceState(null, '', location.pathname + location.search + '#/workout'); } catch (e) { location.hash = '#/workout'; } }
   render();
   if (/^https?:$/.test(location.protocol)) {
     var ml = document.createElement('link'); ml.rel = 'manifest'; ml.href = 'manifest.webmanifest'; document.head.appendChild(ml);

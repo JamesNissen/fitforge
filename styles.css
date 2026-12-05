@@ -142,3 +142,10 @@ details li { margin: 6px 0; font-size: 14.5px; }
 .showme-fallback { background: var(--chip); border-radius: 12px; padding: 14px; font-size: 14.5px; color: var(--muted); }
 .showme-steps { margin: 10px 0 0; padding-left: 20px; }
 .showme-steps li { margin: 6px 0; font-size: 14.5px; }
+
+.opts.count { display: flex; flex-wrap: wrap; gap: 6px; }
+.opts.count .opt { min-width: 44px; min-height: 44px; flex: 0 0 auto; padding: 8px 10px; align-items: center; }
+.opts.count .opt.auto { flex: 1 1 100%; }
+.add-card { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.add-card:first-of-type { margin-top: 4px; }
+.add-card h3 { margin: 0; font-size: 16px; }
